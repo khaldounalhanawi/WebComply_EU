@@ -1,0 +1,53 @@
+[project]
+name = "webcomply"
+version = "0.1.0"
+description = "Checks cookie-consent banners on websites against EU rules (GDPR, ePrivacy)."
+readme = "README.md"
+authors = [
+    { name = "Khaldoun", email = "khaldounalhanawi@users.noreply.github.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "playwright>=1.66.0",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.4",
+    "rich>=15.0.0",
+    "typer>=0.29.3",
+]
+
+[project.scripts]
+webcomply = "webcomply.cli:app"
+
+[build-system]
+requires = ["uv_build>=0.11.26,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "prek>=0.6.1",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.7",
+    "ty>=1.4.0",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP", "SIM", "ASYNC"]
+ignore = ["W191", "E101"]  # tabs are the indentation style
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "tab"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+markers = ["browser: needs a real browser (Playwright); skipped by the pre-commit hook"]
+
+[tool.pyright]
+venvPath = "."
+venv = ".venv"
