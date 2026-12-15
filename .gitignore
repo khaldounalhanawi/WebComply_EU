@@ -229,6 +229,9 @@ __marimo__/
 # Claude Code
 .claude/
 **/.claude/
+**/CLAUDE.md
+**/CLAUDE.local.md
+.mcp.json
 
 # Environment files and virtual environments (any location)
 **/.env
