@@ -231,9 +231,21 @@ __marimo__/
 **/.claude/
 **/CLAUDE.md
 **/CLAUDE.local.md
+**/PROGRESS.md
 .mcp.json
 
 # Environment files and virtual environments (any location)
 **/.env
 **/.env.*
+!.env.example
 **/.venv/
+
+# Scan output (recreated by running a scan; may contain personal data)
+scans/
+
+# Logs
+logs/
+
+# Benchmarks: downloaded datasets and raw run output (code, site lists and RESULTS.md are committed)
+benchmarks/data/
+benchmarks/results/
