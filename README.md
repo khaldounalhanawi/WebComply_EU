@@ -1,9 +1,5 @@
 # WebComply EU
 
-Checks cookie-consent banners on websites against EU rules (GDPR, ePrivacy).
+> **Status: work in progress.** This project is currently ongoing.
 
-```bash
-uv sync
-uv run playwright install chromium
-uv run webcomply --help
-```
+For more information, check out the [project presentation (PDF)](presentation.pdf).
