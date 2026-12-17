@@ -14,7 +14,7 @@ log = logging.getLogger(__name__)
 
 app = typer.Typer(help="Check cookie-consent banners against EU rules (GDPR, ePrivacy).", no_args_is_help=True)
 
-OutOption = Annotated[Path | None, typer.Option("--out", help="Folder for scan output. [default: scans]")]
+OutOption = Annotated[Path | None, typer.Option("--out", help="Folder for scan output (default: scans).")]
 
 
 def build_setup(out: Path | None, timeout_s: float | None = None) -> ScannerSetup:
@@ -62,10 +62,21 @@ def run_scan(
 
 @app.command("batch")
 def run_batch(
-	file: Annotated[Path, typer.Argument(help="Text file with one URL per line.", exists=True, dir_okay=False)],
+	file: Annotated[
+		Path,
+		typer.Argument(
+			metavar="URL_FILE",
+			help="Path to a text file with one site per line (blank lines and # comments are skipped).",
+			exists=True,
+			dir_okay=False,
+		),
+	],
 	out: OutOption = None,
 ) -> None:
-	"""Scan a list of sites, one at a time, with a pause between them."""
+	"""Scan the sites listed in a text file, one at a time, with a pause between them.
+
+	Example: webcomply batch urls.txt
+	"""
 	raw_urls = read_url_file(file)
 	urls = clean_url_list(raw_urls)
 	if not urls:
