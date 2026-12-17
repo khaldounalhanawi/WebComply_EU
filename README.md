@@ -3,3 +3,73 @@
 > **Status: work in progress.** This project is currently ongoing.
 
 For more information, check out the [project presentation (PDF)](presentation.pdf).
+
+## Setup
+
+Requires [uv](https://docs.astral.sh/uv/).
+
+```bash
+uv sync                              # install dependencies into .venv
+uv run playwright install chromium   # one-time: download the browser
+```
+
+## Usage
+
+```bash
+uv run webcomply --help
+uv run webcomply scan example.com                 # scan one site
+uv run webcomply batch urls.txt                   # scan every site listed in a text file
+```
+
+| Command | Options |
+|---|---|
+| `scan URL` | `--out DIR` folder for scan output (default `scans/`), `--timeout S` page load timeout in seconds |
+| `batch URL_FILE` | `--out DIR` folder for scan output (default `scans/`) |
+| any command | `-v` / `--verbose` before the command shows debug output, e.g. `webcomply -v scan example.com` |
+
+**Batch file.** A plain text file with one site per line. Blank lines and lines starting with `#` are skipped:
+
+```text
+# online shops
+example.com
+https://shop.example.de/
+```
+
+Sites are scanned one at a time, with a pause between them (10 s by default). Invalid lines are skipped with a warning; the batch stops with an error only if no valid line is left.
+
+**Output.** Each scan gets its own folder, named after the time (UTC) and the host, e.g. `scans/20261217T141138Z_example.com/`. It holds `scan.log`, a step-by-step log of that scan. If the same site is scanned twice within one second, the second folder gets a `-2` suffix.
+
+## Accepted URLs
+
+Every URL is checked and cleaned before anything else happens:
+
+- `https://` is added when no scheme is given: `example.com` → `https://example.com/`.
+- Scheme and host are lowercased, surrounding spaces and the `#…` part are removed. Path and query are kept as typed.
+
+A URL is rejected, with a message saying why, when it:
+
+| Rule | Rejected examples |
+|---|---|
+| is empty | `""`, `"   "` |
+| contains spaces | `bam bam`, `example.com/my page` |
+| uses a scheme other than http / https | `ftp://example.com`, `mailto:me@example.com` |
+| has no host | `https://` |
+| has a host that is not a valid domain name | `exa_mple.com`, `-example.com`, `example-.com`, `example..com` |
+| has a host with no domain ending | `bambam` |
+| has an invalid port | `example.com:99999`, `example.com:port` |
+| contains a user name or password | `https://user:pass@example.com/` |
+
+Also accepted: `localhost`, IP addresses (`127.0.0.1`, `[::1]`) and international domain names (`münchen.de`).
+
+## Configuration
+
+Settings come from environment variables or a `.env` file in the project folder. See [.env.example](.env.example) for every setting:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `WEBCOMPLY_SCANS_DIR` | `scans` | folder for scan output |
+| `WEBCOMPLY_LOGS_DIR` | `logs` | folder for logs written outside a scan |
+| `WEBCOMPLY_TIMEOUT_S` | `30` | page load timeout in seconds |
+| `WEBCOMPLY_BATCH_PAUSE_S` | `10` | pause between sites in batch mode, in seconds |
+
+Command-line options override these values.
