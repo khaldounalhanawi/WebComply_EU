@@ -12,13 +12,36 @@ from webcomply.urls import clean_url, find_site_domain, read_url_file
 		("  Example.COM/Page?q=1#top ", "https://example.com/Page?q=1"),
 		("HTTP://example.com", "http://example.com/"),
 		("http://localhost:8000/banner.html", "http://localhost:8000/banner.html"),
+		("http://127.0.0.1:8080/", "http://127.0.0.1:8080/"),
+		("http://[::1]/", "http://[::1]/"),
+		("shop.my-site.co.uk", "https://shop.my-site.co.uk/"),
+		("münchen.de", "https://münchen.de/"),
 	],
 )
 def test_clean_url(raw: str, expected: str) -> None:
 	assert clean_url(raw) == expected
 
 
-@pytest.mark.parametrize("raw", ["", "   ", "ftp://example.com", "mailto:me@example.com", "https://"])
+@pytest.mark.parametrize(
+	"raw",
+	[
+		"",
+		"   ",
+		"ftp://example.com",
+		"mailto:me@example.com",
+		"https://",
+		"bam bam",
+		"example.com/my page",
+		"bambam",
+		"exa_mple.com",
+		"-example.com",
+		"example-.com",
+		"example..com",
+		"https://example.com:99999/",
+		"https://example.com:port/",
+		"https://user:pass@example.com/",
+	],
+)
 def test_clean_url_rejects(raw: str) -> None:
 	with pytest.raises(ValueError):
 		clean_url(raw)
