@@ -2,15 +2,34 @@ import logging
 
 from rich.logging import RichHandler
 
+from webcomply.active_scan import current_scan_dir
+
+
+class ScanLogHandler(logging.Handler):
+	"""Append every log record to `scan.log` in the folder of the running scan; ignore records outside a scan."""
+
+	def emit(self, record: logging.LogRecord) -> None:
+		scan_dir = current_scan_dir.get()
+		if scan_dir is None:
+			return
+		try:
+			with (scan_dir / "scan.log").open("a", encoding="utf-8") as log_file:
+				log_file.write(self.format(record) + "\n")
+		except Exception:
+			self.handleError(record)
+
 
 def setup_logging(verbose: bool = False) -> None:
-	"""Send log records to the console via rich: INFO by default, DEBUG with `verbose`."""
-	level = logging.DEBUG if verbose else logging.INFO
-	handler = RichHandler(show_path=False, rich_tracebacks=True)
-	handler.setFormatter(logging.Formatter("%(message)s"))
+	"""Console via rich (INFO, or DEBUG with `verbose`) and a DEBUG `scan.log` in each scan folder."""
+	console = RichHandler(show_path=False, rich_tracebacks=True)
+	console.setFormatter(logging.Formatter("%(message)s"))
+	console.setLevel(logging.DEBUG if verbose else logging.INFO)
+	scan_file = ScanLogHandler(logging.DEBUG)
+	scan_file.setFormatter(logging.Formatter("%(asctime)s %(levelname)-8s %(name)s: %(message)s"))
 	root = logging.getLogger()
-	rich_handlers = [h for h in root.handlers if isinstance(h, RichHandler)]
-	for old in rich_handlers:
-		root.removeHandler(old)  # calling twice must not print every line twice
-	root.addHandler(handler)
-	root.setLevel(level)
+	own_handlers = [h for h in root.handlers if isinstance(h, RichHandler | ScanLogHandler)]
+	for old in own_handlers:
+		root.removeHandler(old)  # calling twice must not log every line twice
+	root.addHandler(console)
+	root.addHandler(scan_file)
+	root.setLevel(logging.DEBUG)

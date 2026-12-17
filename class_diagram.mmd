@@ -1,0 +1,97 @@
+---
+title: WebComply EU · scaffold + Node 0 (URL entry point)
+---
+classDiagram
+	direction LR
+
+	%% ── Modules (functions only) ─────────────────────────────
+	class cli {
+		<<module · entry point>>
+		+app: typer.Typer
+		+configure(verbose: bool) None
+		+run_scan(url: str, out: Path, timeout: float) None
+		+run_batch(file: Path, out: Path) None
+		+build_setup(out: Path, timeout_s: float) ScannerSetup
+		+clean_url_list(raw_urls: list~str~) list~str~
+	}
+
+	class urls {
+		<<module>>
+		+clean_url(raw: str) str
+		+find_site_domain(url: str) str
+		+read_url_file(path: Path) list~str~
+		-_domain_extractor() TLDExtract
+	}
+
+	class pipeline {
+		<<module>>
+		+create_scan_record(url: str, scans_dir: Path) ScanRecord
+		+async scan(url: str, setup: ScannerSetup) ScanRecord
+		+async scan_batch(urls: list~str~, setup: ScannerSetup) list~ScanRecord~
+	}
+
+	class active_scan {
+		<<module>>
+		+current_scan_dir: ContextVar~Path~
+	}
+
+	class logging_setup {
+		<<module>>
+		+setup_logging(verbose: bool) None
+	}
+
+	class main_py["main.py"] {
+		<<scratch playground>>
+	}
+
+	%% ── Classes ──────────────────────────────────────────────
+	class WebComplySettings {
+		<<pydantic-settings · config.py>>
+		+scans_dir: Path = scans
+		+logs_dir: Path = logs
+		+timeout_s: float = 30.0
+		+batch_pause_s: float = 10.0
+	}
+
+	class ScannerSetup {
+		<<frozen dataclass · config.py>>
+		+settings: WebComplySettings
+	}
+
+	class ScanRecord {
+		<<pydantic model · record.py>>
+		+scan_id: str
+		+url: str
+		+site_domain: str
+		+scan_dir: Path
+		+started_at: datetime
+	}
+
+	class ScanLogHandler {
+		<<logging.Handler · logging_setup.py>>
+		+emit(record: LogRecord) None
+	}
+
+	%% ── Relationships ────────────────────────────────────────
+	ScannerSetup *-- WebComplySettings : holds
+	ScanLogHandler --|> logging_Handler : extends
+	class logging_Handler["logging.Handler"]
+
+	cli ..> urls : 1. cleans URLs first
+	cli ..> ScannerSetup : 2. builds once per run
+	cli ..> pipeline : 3. calls scan / scan_batch
+	cli ..> logging_setup : setup_logging()
+	main_py ..> pipeline : try nodes
+	main_py ..> logging_setup
+
+	pipeline ..> urls : find_site_domain()
+	pipeline ..> ScanRecord : creates and returns
+	pipeline ..> ScannerSetup : reads settings
+	pipeline ..> active_scan : sets current_scan_dir
+
+	logging_setup ..> ScanLogHandler : installs
+	ScanLogHandler ..> active_scan : reads current_scan_dir
+	ScanLogHandler ..> ScanRecord : writes scan_dir/scan.log
+
+	note for ScanRecord "Each later node adds its own field\n(first look, gate result, cookies, findings, …)"
+	note for ScannerSetup "Later: Pydantic AI agents, embedding model"

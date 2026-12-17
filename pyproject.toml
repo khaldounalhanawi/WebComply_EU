@@ -12,6 +12,7 @@ dependencies = [
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
     "rich>=15.0.0",
+    "tldextract>=5.4.0",
     "typer>=0.29.3",
 ]
 

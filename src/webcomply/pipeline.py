@@ -1,15 +1,61 @@
+import asyncio
 import logging
+from datetime import UTC, datetime
+from pathlib import Path
+from urllib.parse import urlsplit
 
-from webcomply.config import ScanResources
+from webcomply.active_scan import current_scan_dir
+from webcomply.config import ScannerSetup
+from webcomply.record import ScanRecord
+from webcomply.urls import find_site_domain
 
 log = logging.getLogger(__name__)
 
 
-async def scan(url: str, resources: ScanResources) -> None:
-	"""Scan one site. No nodes are wired in yet, so this only logs the request."""
-	log.info("scan requested: %s", url)
-	log.debug(
-		"timeout %.0fs, output to %s",
-		resources.settings.timeout_s,
-		resources.settings.scans_dir,
+def create_scan_record(url: str, scans_dir: Path) -> ScanRecord:
+	"""Give the scan an ID like `20261215T164500Z_example.com` and create its folder under `scans_dir`."""
+	started_at = datetime.now(UTC)
+	base_id = f"{started_at:%Y%m%dT%H%M%SZ}_{urlsplit(url).hostname}"
+	scan_id = base_id
+
+	attempt = 1
+	while (scans_dir / scan_id).exists():  # same site twice in one second
+		attempt += 1
+		scan_id = f"{base_id}-{attempt}"
+
+	scan_dir = scans_dir / scan_id
+	scan_dir.mkdir(parents=True)
+
+	return ScanRecord(
+		scan_id=scan_id,
+		url=url,
+		site_domain=find_site_domain(url),
+		scan_dir=scan_dir,
+		started_at=started_at,
 	)
+
+
+async def scan(url: str, setup: ScannerSetup) -> ScanRecord:
+	"""Scan one site, given as a clean URL (see `urls.clean_url`). Nodes are wired in one at a time."""
+	record = create_scan_record(url, setup.settings.scans_dir)
+	token = current_scan_dir.set(record.scan_dir)
+	try:
+		log.info("scan %s started: %s (site domain %s)", record.scan_id, url, record.site_domain)
+		log.debug("timeout %.0fs, folder %s", setup.settings.timeout_s, record.scan_dir)
+		log.info("scan %s finished", record.scan_id)
+	finally:
+		current_scan_dir.reset(token)
+	return record
+
+
+async def scan_batch(urls: list[str], setup: ScannerSetup) -> list[ScanRecord]:
+	"""Scan clean URLs one after another, pausing `batch_pause_s` between sites (browser conduct: slow pacing)."""
+	pause_s = setup.settings.batch_pause_s
+	records = []
+	for index, url in enumerate(urls):
+		if index > 0:
+			log.info("pausing %.0fs before the next site", pause_s)
+			await asyncio.sleep(pause_s)
+		log.info("site %d of %d", index + 1, len(urls))
+		records.append(await scan(url, setup))
+	return records
