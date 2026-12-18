@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import pytest
@@ -7,6 +8,9 @@ from webcomply.config import WebComplySettings
 
 def test_defaults(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 	monkeypatch.chdir(tmp_path)  # no .env here
+	own_variables = [name for name in os.environ if name.startswith("WEBCOMPLY_")]
+	for name in own_variables:
+		monkeypatch.delenv(name)  # e.g. CI sets WEBCOMPLY_HEADLESS=true
 	settings = WebComplySettings()
 	assert settings.scans_dir == Path("scans")
 	assert settings.timeout_s == 30.0
