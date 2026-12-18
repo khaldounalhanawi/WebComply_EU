@@ -1,8 +1,7 @@
-# WebComply EU
-
 > **Status: work in progress.** This project is currently ongoing.
-
 For more information, check out the [project presentation (PDF)](presentation.pdf).
+
+# WebComply EU
 
 ## Setup
 
@@ -23,9 +22,16 @@ uv run webcomply batch urls.txt                   # scan every site listed in a 
 
 | Command | Options |
 |---|---|
-| `scan URL` | `--out DIR` folder for scan output (default `scans/`), `--timeout S` page load timeout in seconds |
-| `batch URL_FILE` | `--out DIR` folder for scan output (default `scans/`) |
+| `scan URL` | `--out DIR` folder for scan output (default `scans/`), `--timeout S` page load timeout in seconds, `--headless` |
+| `batch URL_FILE` | `--out DIR` folder for scan output (default `scans/`), `--headless` |
 | any command | `-v` / `--verbose` before the command shows debug output, e.g. `webcomply -v scan example.com` |
+
+**Browser.** Each run starts one Chromium window and opens every site in a fresh, separate session (no cookies carried over), with German language and Berlin time zone. The window is visible so you can watch, and so you can solve a captcha when asked (coming later). `--headless` runs it without a window. If a page can't be opened at all (no connection, DNS error, timeout), the scan tries once more after the pause (10 s) and then records the reason. If you close the window yourself, that site is skipped, not retried.
+
+**Safety while scanning.**
+- Downloads are cancelled, also ones a page starts by itself. You can allow them with `WEBCOMPLY_ALLOW_DOWNLOADS=true`; addresses you type that end in a file ending (`.exe`, `.zip`, …) are still refused.
+- Every address the page moves on to (server redirects, script redirects) is checked with the same rules as the URL you typed. A public site is also not allowed to send the browser into your own network (`localhost`, `192.168.x.x`, `10.x.x.x`, `*.local`, …); the scan stops there and records why.
+- The full redirect chain is recorded. If the site sends you to **another site**, the end of the run shows `IMPORTANT: site was redirected from … to …`.
 
 **Batch file.** A plain text file with one site per line. Blank lines and lines starting with `#` are skipped:
 
@@ -58,6 +64,7 @@ A URL is rejected, with a message saying why, when it:
 | has a host with no domain ending | `bambam` |
 | has an invalid port | `example.com:99999`, `example.com:port` |
 | contains a user name or password | `https://user:pass@example.com/` |
+| ends in a file ending (programs, archives, documents, media) | `example.com/setup.exe`, `example.com/report.pdf`, `example.com/data.zip` |
 
 Also accepted: `localhost`, IP addresses (`127.0.0.1`, `[::1]`) and international domain names (`münchen.de`).
 
@@ -70,6 +77,9 @@ Settings come from environment variables or a `.env` file in the project folder.
 | `WEBCOMPLY_SCANS_DIR` | `scans` | folder for scan output |
 | `WEBCOMPLY_LOGS_DIR` | `logs` | folder for logs written outside a scan |
 | `WEBCOMPLY_TIMEOUT_S` | `30` | page load timeout in seconds |
-| `WEBCOMPLY_BATCH_PAUSE_S` | `10` | pause between sites in batch mode, in seconds |
+| `WEBCOMPLY_PAUSE_S` | `10` | pause between sites in batch mode, and before the one retry when a page can't be opened, in seconds |
+| `WEBCOMPLY_HEADLESS` | `false` | `true`: browser without a window (no captcha help); same as `--headless` |
+| `WEBCOMPLY_ALLOW_DOWNLOADS` | `false` | `true`: accept files that sites send instead of cancelling them (they will be listed in the evidence and report) |
+| `WEBCOMPLY_TRAFFIC_WAIT_S` | `5` | after the page has loaded, wait at most this long for network traffic to stop, in seconds |
 
 Command-line options override these values.

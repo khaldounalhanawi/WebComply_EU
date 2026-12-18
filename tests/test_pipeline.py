@@ -1,11 +1,10 @@
 from pathlib import Path
 
+import pytest
+from playwright.async_api import Browser
+
 from webcomply.config import ScannerSetup, WebComplySettings
 from webcomply.pipeline import create_scan_record, scan, scan_batch
-
-
-def make_setup(scans_dir: Path) -> ScannerSetup:
-	return ScannerSetup(settings=WebComplySettings(scans_dir=scans_dir, batch_pause_s=0))
 
 
 def test_create_scan_record(tmp_path: Path) -> None:
@@ -24,12 +23,30 @@ def test_create_scan_record_same_second_gets_new_folder(tmp_path: Path) -> None:
 	assert second.scan_dir.is_dir()
 
 
-async def test_scan_returns_record(tmp_path: Path) -> None:
-	record = await scan("https://example.com/", make_setup(tmp_path))
-	assert record.url == "https://example.com/"
-	assert record.scan_dir.parent == tmp_path
+@pytest.mark.browser
+async def test_scan_records_first_look(browser: Browser, site_url: str, settings: WebComplySettings) -> None:
+	record = await scan(f"{site_url}/ok.html", ScannerSetup(settings=settings), browser)
+	assert record.url == f"{site_url}/ok.html"
+	assert record.scan_dir.parent == settings.scans_dir
+	assert record.first_look is not None
+	assert record.first_look.status == 200
 
 
-async def test_scan_batch_scans_each_url(tmp_path: Path) -> None:
-	records = await scan_batch(["https://example.com/", "https://example.de/"], make_setup(tmp_path))
-	assert [r.site_domain for r in records] == ["example.com", "example.de"]
+@pytest.mark.browser
+async def test_unreachable_site_still_gives_record(
+	browser: Browser, closed_port_url: str, settings: WebComplySettings
+) -> None:
+	record = await scan(closed_port_url, ScannerSetup(settings=settings), browser)
+	assert record.first_look is not None
+	assert record.first_look.error == "connection refused"
+	assert record.scan_dir.is_dir()  # the folder stays, so the failed attempt is on record
+
+
+@pytest.mark.browser
+async def test_scan_batch_scans_each_url_in_one_browser(
+	browser: Browser, site_url: str, settings: WebComplySettings
+) -> None:
+	urls = [f"{site_url}/ok.html", f"{site_url}/missing.html"]
+	records = await scan_batch(urls, ScannerSetup(settings=settings), browser)
+	statuses = [record.first_look.status for record in records if record.first_look]
+	assert statuses == [200, 404]

@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from pathlib import Path
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -10,8 +11,11 @@ class WebComplySettings(BaseSettings):
 	model_config = SettingsConfigDict(env_prefix="WEBCOMPLY_", env_file=".env", extra="ignore")
 	scans_dir: Path = Path("scans")
 	logs_dir: Path = Path("logs")
-	timeout_s: float = 30.0
-	batch_pause_s: float = 10.0
+	timeout_s: float = Field(default=30.0, gt=0)  # 0 would mean "wait forever" to Playwright
+	pause_s: float = Field(default=10.0, ge=0)  # between sites in a batch, and before a retry (slow pacing)
+	headless: bool = False
+	allow_downloads: bool = False  # true: keep files a site sends (they must then go into the evidence and report)
+	traffic_wait_s: float = Field(default=5.0, ge=0)  # after the load event, wait at most this long for quiet network
 
 
 @dataclass(frozen=True)

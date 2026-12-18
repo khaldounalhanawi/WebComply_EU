@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Busy page</title></head>
+<body>
+<h1>Never goes quiet</h1>
+<script>
+	// Like a site with constant tracking traffic: a request every 200 ms.
+	setInterval(() => fetch("/ok.html?ping=" + Date.now()), 200);
+</script>
+</body>
+</html>

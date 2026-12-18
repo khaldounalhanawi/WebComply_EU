@@ -1,9 +1,11 @@
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
-from webcomply.cli import app
+from webcomply.cli import app, build_setup, show_important_notes
+from webcomply.record import FirstLook, ScanRecord
 
 runner = CliRunner()
 
@@ -15,13 +17,16 @@ def test_help_lists_commands() -> None:
 	assert "batch" in result.output
 
 
-def test_scan_writes_folder_with_log(tmp_path: Path) -> None:
-	result = runner.invoke(app, ["scan", "Example.com", "--out", str(tmp_path)])
+@pytest.mark.browser
+def test_scan_writes_folder_with_log(tmp_path: Path, site_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+	monkeypatch.setenv("WEBCOMPLY_TRAFFIC_WAIT_S", "0")
+	result = runner.invoke(app, ["scan", f"{site_url}/ok.html", "--out", str(tmp_path), "--headless"])
 	assert result.exit_code == 0
 	scan_dirs = list(tmp_path.iterdir())
 	assert len(scan_dirs) == 1
 	scan_log = (scan_dirs[0] / "scan.log").read_text(encoding="utf-8")
-	assert "started: https://example.com/" in scan_log
+	assert f"started: {site_url}/ok.html" in scan_log
+	assert "loaded: HTTP 200" in scan_log
 
 
 def test_scan_rejects_bad_url(tmp_path: Path) -> None:
@@ -30,10 +35,13 @@ def test_scan_rejects_bad_url(tmp_path: Path) -> None:
 	assert list(tmp_path.iterdir()) == []
 
 
-def test_batch_skips_invalid_lines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-	monkeypatch.setenv("WEBCOMPLY_BATCH_PAUSE_S", "0")
+@pytest.mark.browser
+def test_batch_skips_invalid_lines(tmp_path: Path, site_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+	monkeypatch.setenv("WEBCOMPLY_PAUSE_S", "0")
+	monkeypatch.setenv("WEBCOMPLY_TRAFFIC_WAIT_S", "0")
+	monkeypatch.setenv("WEBCOMPLY_HEADLESS", "true")
 	url_file = tmp_path / "urls.txt"
-	url_file.write_text("example.com\nftp://bad.example\nexample.de\n", encoding="utf-8")
+	url_file.write_text(f"{site_url}/ok.html\nftp://bad.example\n{site_url}/missing.html\n", encoding="utf-8")
 	out = tmp_path / "scans"
 	result = runner.invoke(app, ["batch", str(url_file), "--out", str(out)])
 	assert result.exit_code == 0
@@ -45,3 +53,52 @@ def test_batch_with_no_valid_urls_fails(tmp_path: Path) -> None:
 	url_file.write_text("# nothing here\n", encoding="utf-8")
 	result = runner.invoke(app, ["batch", str(url_file)])
 	assert result.exit_code == 1
+
+
+def test_headless_flag_overrides_setting(monkeypatch: pytest.MonkeyPatch) -> None:
+	monkeypatch.setenv("WEBCOMPLY_HEADLESS", "false")
+	assert build_setup(None, headless=True).settings.headless
+	assert not build_setup(None).settings.headless
+
+
+@pytest.mark.parametrize("timeout", ["0", "-5"])
+def test_scan_rejects_bad_timeout(tmp_path: Path, timeout: str) -> None:
+	result = runner.invoke(app, ["scan", "example.com", "--out", str(tmp_path), "--timeout", timeout])
+	assert result.exit_code == 2
+	assert "Invalid setting timeout_s" in result.output
+	assert list(tmp_path.iterdir()) == []
+
+
+def test_bad_setting_in_environment_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+	monkeypatch.setenv("WEBCOMPLY_TRAFFIC_WAIT_S", "soon")
+	result = runner.invoke(app, ["scan", "example.com", "--out", str(tmp_path)])
+	assert result.exit_code == 2
+	assert "Invalid setting traffic_wait_s" in result.output
+
+
+def test_missing_chromium_exits_with_hint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+	monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path / "no-browsers"))
+	result = runner.invoke(app, ["scan", "example.com", "--out", str(tmp_path / "scans"), "--headless"])
+	assert result.exit_code == 1
+	assert "playwright install chromium" in result.output
+
+
+def test_important_note_for_redirected_site(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+	first_look = FirstLook(
+		attempts=1,
+		status=200,
+		final_url="https://other.example/",
+		redirect_chain=["https://example.com/", "https://other.example/"],
+		redirected_to_site="other.example",
+	)
+	record = ScanRecord(
+		scan_id="20261218T120000Z_example.com",
+		url="https://example.com/",
+		site_domain="example.com",
+		scan_dir=tmp_path,
+		started_at=datetime.now(UTC),
+		first_look=first_look,
+	)
+	show_important_notes([record])
+	output = capsys.readouterr().out
+	assert "IMPORTANT (20261218T120000Z_example.com): site was redirected from https://example.com/" in output

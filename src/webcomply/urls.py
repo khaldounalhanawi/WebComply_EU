@@ -9,6 +9,19 @@ import tldextract
 # One part of a domain name between dots: letters, digits and hyphens, not starting or ending with a hyphen.
 _HOST_LABEL = re.compile(r"^(?!-)[a-z0-9-]{1,63}(?<!-)$")
 
+# Endings that almost always mean a file, not a web page. Only a quick early message: the browser cancels every
+# download anyway, and only the server's answer really says whether an address is a page or a file.
+FILE_ENDINGS = {
+	# programs and installers
+	".exe", ".msi", ".bat", ".cmd", ".scr", ".dmg", ".pkg", ".app", ".apk", ".deb", ".rpm", ".jar",
+	# archives and disk images
+	".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".iso", ".img", ".bin",
+	# documents
+	".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".odt", ".ods", ".csv",
+	# media
+	".mp3", ".wav", ".mp4", ".mov", ".avi", ".mkv", ".webm",
+}  # fmt: skip
+
 
 def clean_url(raw: str) -> str:
 	"""Turn user input like ` Example.com/page#top ` into `https://example.com/page`.
@@ -28,8 +41,17 @@ def clean_url(raw: str) -> str:
 	if scheme not in ("http", "https"):
 		raise ValueError(f"only http and https are supported, got {scheme!r}: {raw!r}")
 	check_netloc(parts, raw)
+	check_not_a_file(parts.path, raw)
 	path = parts.path or "/"
 	return urlunsplit((scheme, parts.netloc.lower(), path, parts.query, ""))
+
+
+def check_not_a_file(path: str, raw: str) -> None:
+	"""Raise ValueError if the path ends in a file ending like `.exe` or `.pdf` (case ignored; the query is ignored)."""
+	last_part = path.rsplit("/", 1)[-1].lower()
+	ending = Path(last_part).suffix
+	if ending in FILE_ENDINGS:
+		raise ValueError(f"points to a file ({ending}), not a web page: {raw!r}")
 
 
 def check_netloc(parts: SplitResult, raw: str) -> None:
@@ -87,3 +109,33 @@ def read_url_file(path: Path) -> list[str]:
 		if text and not text.startswith("#"):
 			urls.append(text)
 	return urls
+
+
+def is_local_host(host: str) -> bool:
+	"""True for the user's own machine or network: localhost, `.local` names, private and link-local IPs."""
+	name = host.lower().strip("[]")
+	if name == "localhost" or name.endswith((".localhost", ".local")):
+		return True
+	try:
+		address = ipaddress.ip_address(name)
+	except ValueError:
+		return False  # a domain name; where it really points is only known after DNS (see PROGRESS.md)
+	return address.is_private or address.is_loopback or address.is_link_local or address.is_unspecified
+
+
+def check_page_address(url: str, allow_local: bool) -> str | None:
+	"""Check an address the browser is about to open (a redirect step or a script navigation).
+
+	Same rules as `clean_url`, and no jump into the user's own network unless the scan started there.
+	Returns why the address is refused, or None if it is fine.
+	"""
+	parts = urlsplit(url)
+	if parts.scheme not in ("http", "https"):
+		return f"redirect to a non-web address was blocked ({url})"
+	try:
+		check_netloc(parts, url)
+	except ValueError as error:
+		return f"redirect to an invalid address was blocked ({error})"
+	if not allow_local and is_local_host(parts.hostname or ""):
+		return f"redirect into the local network was blocked ({url})"
+	return None

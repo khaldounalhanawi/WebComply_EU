@@ -1,0 +1,122 @@
+import socket
+import threading
+import time
+from collections.abc import AsyncGenerator, Generator
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+from playwright.async_api import Browser, async_playwright
+
+from webcomply.browser import open_browser
+from webcomply.config import WebComplySettings
+
+SITE_DIR = Path(__file__).parent / "fixtures" / "site"
+SLOW_SECONDS = 3  # how long the slow routes keep the browser waiting
+# Made-up "public" domains that Chromium resolves to the local test server (see `mapped_browser`).
+PUBLIC_HOST = "public.test"
+OTHER_HOST = "other.test"
+
+
+class FixtureSiteHandler(SimpleHTTPRequestHandler):
+	"""Serves tests/fixtures/site/, plus a few routes that misbehave on purpose."""
+
+	def __init__(self, *args, **kwargs) -> None:
+		super().__init__(*args, directory=str(SITE_DIR), **kwargs)
+
+	def do_GET(self) -> None:
+		if self.path == "/redirect":
+			self.send_redirect("/ok.html")
+		elif self.path == "/redirect-loop":
+			self.send_redirect("/redirect-loop")
+		elif self.path == "/to-local":
+			self.send_redirect(f"http://127.0.0.1:{self.port}/ok.html")
+		elif self.path == "/to-other-site":
+			self.send_redirect(f"http://{OTHER_HOST}:{self.port}/ok.html")
+		elif self.path == "/js-to-local":
+			self.send_page(f'<script>location.href = "http://127.0.0.1:{self.port}/ok.html";</script>')
+		elif self.path == "/download":
+			self.send_response(200)
+			self.send_header("Content-Type", "application/octet-stream")
+			self.send_header("Content-Disposition", "attachment; filename=data.bin")
+			self.end_headers()
+			self.wfile.write(b"0" * 16)
+		elif self.path in ("/slow-image", "/slow-document"):
+			time.sleep(SLOW_SECONDS)  # the browser gives up first; the write may then fail, which is fine
+			super().do_GET()
+		else:
+			super().do_GET()
+
+	@property
+	def port(self) -> int:
+		host = self.headers["Host"]  # e.g. public.test:54321
+		return int(host.rsplit(":", 1)[1])
+
+	def send_page(self, body: str) -> None:
+		self.send_response(200)
+		self.send_header("Content-Type", "text/html; charset=utf-8")
+		self.end_headers()
+		self.wfile.write(f"<!DOCTYPE html><html><body>{body}</body></html>".encode())
+
+	def send_redirect(self, location: str) -> None:
+		self.send_response(302)
+		self.send_header("Location", location)
+		self.end_headers()
+
+	def log_message(self, format: str, *args: object) -> None:
+		pass  # keep test output clean
+
+
+@pytest.fixture(scope="session")
+def site_url() -> Generator[str]:
+	"""Base URL of a local web server for the fixture pages, e.g. http://127.0.0.1:54321."""
+	server = ThreadingHTTPServer(("127.0.0.1", 0), FixtureSiteHandler)
+	server.daemon_threads = True
+	thread = threading.Thread(target=server.serve_forever, daemon=True)
+	thread.start()
+	yield f"http://127.0.0.1:{server.server_port}"
+	server.shutdown()
+
+
+@pytest.fixture
+def closed_port_url() -> str:
+	"""A local address where nothing listens, so the connection is refused."""
+	with socket.socket() as probe:
+		probe.bind(("127.0.0.1", 0))
+		port = probe.getsockname()[1]
+	return f"http://127.0.0.1:{port}/"
+
+
+@pytest.fixture
+def settings(tmp_path: Path) -> WebComplySettings:
+	"""Fast, headless settings for tests: short waits, no pauses."""
+	return WebComplySettings(
+		scans_dir=tmp_path / "scans",
+		headless=True,
+		timeout_s=10,
+		traffic_wait_s=1,
+		pause_s=0,
+	)
+
+
+@pytest.fixture
+async def browser(settings: WebComplySettings) -> AsyncGenerator[Browser]:
+	async with open_browser(settings) as started:
+		yield started
+
+
+@pytest.fixture
+async def mapped_browser() -> AsyncGenerator[Browser]:
+	"""Headless Chromium that resolves the made-up public domains to 127.0.0.1, to test a public site's redirects."""
+	rules = f"MAP {PUBLIC_HOST} 127.0.0.1, MAP {OTHER_HOST} 127.0.0.1"
+	async with async_playwright() as playwright:
+		started = await playwright.chromium.launch(headless=True, args=[f"--host-resolver-rules={rules}"])
+		yield started
+		await started.close()
+
+
+@pytest.fixture
+def public_site_url(site_url: str) -> str:
+	"""The local test server under a made-up public domain, e.g. http://public.test:54321."""
+	port = site_url.rsplit(":", 1)[1]
+	return f"http://{PUBLIC_HOST}:{port}"
