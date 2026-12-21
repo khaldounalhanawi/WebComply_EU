@@ -35,6 +35,10 @@ class FixtureSiteHandler(SimpleHTTPRequestHandler):
 			self.send_redirect(f"http://{OTHER_HOST}:{self.port}/ok.html")
 		elif self.path == "/js-to-local":
 			self.send_page(f'<script>location.href = "http://127.0.0.1:{self.port}/ok.html";</script>')
+		elif self.path == "/challenge":  # looks like a bot-protection challenge page, with its usual 403
+			self.send_page("<title>Just a moment...</title><script>window._cf_chl_opt = {};</script>", status=403)
+		elif self.path == "/error-page":  # an error page that still answers 200
+			self.send_page("<h1>Sorry, this site can’t be reached right now.</h1>")
 		elif self.path == "/download":
 			self.send_response(200)
 			self.send_header("Content-Type", "application/octet-stream")
@@ -52,8 +56,8 @@ class FixtureSiteHandler(SimpleHTTPRequestHandler):
 		host = self.headers["Host"]  # e.g. public.test:54321
 		return int(host.rsplit(":", 1)[1])
 
-	def send_page(self, body: str) -> None:
-		self.send_response(200)
+	def send_page(self, body: str, status: int = 200) -> None:
+		self.send_response(status)
 		self.send_header("Content-Type", "text/html; charset=utf-8")
 		self.end_headers()
 		self.wfile.write(f"<!DOCTYPE html><html><body>{body}</body></html>".encode())

@@ -1,5 +1,6 @@
 from datetime import datetime
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, Field, computed_field
 
@@ -103,6 +104,16 @@ class FirstLook(BaseModel):
 		return sorted(domains)
 
 
+class GateResult(BaseModel):
+	"""The validity gate's answer (node 2): did the first look see the real site?"""
+
+	status: Literal["valid", "captcha", "blocked"]  # blocked also covers error pages and pages that did not load
+	rule: str | None = None  # the rule that decided, e.g. `V2`; None: the page did not load, or nothing was found
+	reason: str  # e.g. "V2: Cloudflare challenge page"
+	vendor: str | None = None  # bot protection, when known
+	gate_unsure: bool = False  # valid, but the page gave little to go on (V4 now, V5u later)
+
+
 class ScanRecord(BaseModel):
 	"""Everything known about one scan. Each pipeline node adds its own fields."""
 
@@ -112,3 +123,4 @@ class ScanRecord(BaseModel):
 	scan_dir: Path
 	started_at: datetime
 	first_look: FirstLook | None = None
+	gate: GateResult | None = None
