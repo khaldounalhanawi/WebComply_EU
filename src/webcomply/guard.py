@@ -29,6 +29,7 @@ class NavigationGuard:
 		start_host = urlsplit(start_url).hostname or ""
 		self.allow_local = is_local_host(start_host)  # a scan of a local test page may stay local
 		self.blocked_reason: str | None = None
+		self.blocked_url: str | None = None  # the refused address, the last step of the redirect chain
 		self.cdp: CDPSession | None = None
 		self.pending: set[asyncio.Task] = set()  # keeps the decision tasks alive until they finish
 
@@ -49,6 +50,7 @@ class NavigationGuard:
 		reason = None if target is None else check_page_address(target, self.allow_local)
 		if reason is not None and self.blocked_reason is None:
 			self.blocked_reason = reason
+			self.blocked_url = target
 			log.warning("%s", reason)
 		command = "Fetch.continueRequest" if reason is None else "Fetch.failRequest"
 		params: dict[str, Any] = {"requestId": event["requestId"]}

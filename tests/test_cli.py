@@ -5,7 +5,7 @@ import pytest
 from typer.testing import CliRunner
 
 from webcomply.cli import app, build_setup, show_important_notes
-from webcomply.record import FirstLook, ScanRecord
+from webcomply.records import FirstLook, ScanRecord
 
 runner = CliRunner()
 
@@ -102,3 +102,18 @@ def test_important_note_for_redirected_site(capsys: pytest.CaptureFixture[str], 
 	show_important_notes([record])
 	output = capsys.readouterr().out
 	assert "IMPORTANT (20261218T120000Z_example.com): site was redirected from https://example.com/" in output
+	assert "NOT LOADED" not in output
+
+
+def test_not_loaded_note_for_failed_site(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+	record = ScanRecord(
+		scan_id="20261218T120000Z_example.com",
+		url="https://example.com/",
+		site_domain="example.com",
+		scan_dir=tmp_path,
+		started_at=datetime.now(UTC),
+		first_look=FirstLook(attempts=2, error="domain not found (DNS)"),
+	)
+	show_important_notes([record])
+	output = capsys.readouterr().out
+	assert "NOT LOADED (20261218T120000Z_example.com): domain not found (DNS)" in output

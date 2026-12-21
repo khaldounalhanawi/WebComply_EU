@@ -28,10 +28,7 @@ uv run webcomply batch urls.txt                   # scan every site listed in a 
 
 **Browser.** Each run starts one Chromium window and opens every site in a fresh, separate session (no cookies carried over), with German language and Berlin time zone. The window is visible so you can watch, and so you can solve a captcha when asked (coming later). `--headless` runs it without a window. If a page can't be opened at all (no connection, DNS error, timeout), the scan tries once more after the pause (10 s) and then records the reason. If you close the window yourself, that site is skipped, not retried.
 
-**Safety while scanning.**
-- Downloads are cancelled, also ones a page starts by itself. You can allow them with `WEBCOMPLY_ALLOW_DOWNLOADS=true`; addresses you type that end in a file ending (`.exe`, `.zip`, …) are still refused.
-- Every address the page moves on to (server redirects, script redirects) is checked with the same rules as the URL you typed. A public site is also not allowed to send the browser into your own network (`localhost`, `192.168.x.x`, `10.x.x.x`, `*.local`, …); the scan stops there and records why.
-- The full redirect chain is recorded. If the site sends you to **another site**, the end of the run shows `IMPORTANT: site was redirected from … to …`.
+See [Dealing with shady websites](#dealing-with-shady-websites) for how the scan protects your machine.
 
 **Batch file.** A plain text file with one site per line. Blank lines and lines starting with `#` are skipped:
 
@@ -43,7 +40,40 @@ https://shop.example.de/
 
 Sites are scanned one at a time, with a pause between them (10 s by default). Invalid lines are skipped with a warning; the batch stops with an error only if no valid line is left.
 
-**Output.** Each scan gets its own folder, named after the time (UTC) and the host, e.g. `scans/20261217T141138Z_example.com/`. It holds `scan.log`, a step-by-step log of that scan. If the same site is scanned twice within one second, the second folder gets a `-2` suffix.
+**Output.** Each scan gets its own folder, named after the time (UTC) and the host, e.g. `scans/20261217T141138Z_example.com/` (a second scan of the same site within one second gets `-2`). It holds:
+
+| File | What it is |
+|---|---|
+| `scan_record.json` | everything the scan found, written for every scan, also when the page couldn't be opened |
+| `scan.log` | step-by-step log of that scan |
+| `first_look.html.txt` | the page code as loaded; `.txt` so a double-click never runs the site's scripts again |
+| `screenshots/01_first_look.png` | what the visible window showed |
+| `network/attempt-1.har` | the full network recording (open it in your browser's dev tools); response bodies lie next to it. A retry gets `attempt-2.har` |
+| `downloads/` | only with `WEBCOMPLY_ALLOW_DOWNLOADS=true`: kept files, renamed to `….download` so they never run by a double-click; size and SHA-256 are in the record |
+
+At the end of a run, every site that couldn't be opened is listed as `NOT LOADED (scan id): reason`.
+
+## Dealing with shady websites
+
+WebComply opens sites it has never seen, in a real browser on your machine and home network. Some sites are careless or hostile. The scan stays in one window on the public site, keeps nothing the site sends, and records every attempt as evidence. It refuses; it never tries to get around anything. It is **not** a malware scanner: it doesn't judge whether a file or script is harmful, it just doesn't keep or run it.
+
+| What a site might do | What WebComply does | What you see |
+|---|---|---|
+| Link to a file instead of a page (`.exe`, `.zip`, `.pdf`, …) | Refuses the address before the browser opens | An error message |
+| Redirect you, by the server or by a script | Checks every step with the same rules as the URL you typed, then scans the final site | The full redirect chain; if it is **another site**, `IMPORTANT: site was redirected from … to …` at the end of the run |
+| Send the browser into your own network (`localhost`, `192.168.x.x`, `10.x.x.x`, `*.local`, …) | Blocks it inside the browser before the request leaves (allowed only if you scan a local address yourself) | The scan stops and records why |
+| Start a download, also by script | Cancels it. `WEBCOMPLY_ALLOW_DOWNLOADS=true` keeps files (never opened or run) | A log line per attempt; the attempt is in the scan record |
+| Open popup windows | Stops popups the page opens by itself before they load; closes a window opened by a real click at once | A warning per attempt; the address and time are in the scan record |
+| Exploit a bug in the browser | Runs every page inside Chromium's own sandbox, so an attack stays inside that page's process, away from your files | `sandbox on` when the browser starts |
+| Look for your accounts or earlier visits | Uses its own Chromium with an empty profile and a fresh session per site; nothing from your own browser or the previous site carries over | — |
+| Hang, loop or never finish loading | Time limits for every stage, one retry, redirect loops not retried | The reason in plain words |
+
+> [!IMPORTANT]
+> **Docker and Ubuntu: you may have to turn the sandbox off.** Chromium's sandbox is on by default and works on macOS. Docker containers and newer Ubuntu (23.10+, also GitHub's CI runners) often refuse it, and Chromium then won't start. The error message says so; set `WEBCOMPLY_SANDBOX=false` there. Scanned pages are then less isolated from your machine, so keep it on wherever it starts. CI runs without it because it only opens the project's own test pages.
+
+**Limits.** A public domain whose DNS points into your own network is not caught (the check sees names, not resolved addresses). A popup opened by a real click is closed at once, but its first request may already have gone out. The browser runs as your user; running the whole tool in a Docker container is planned.
+
+**Scan folders hold personal data.** Cookie values are saved as they are and may contain IDs. Keep `scans/` to yourself; it is never committed.
 
 ## Accepted URLs
 
@@ -79,6 +109,7 @@ Settings come from environment variables or a `.env` file in the project folder.
 | `WEBCOMPLY_TIMEOUT_S` | `30` | page load timeout in seconds |
 | `WEBCOMPLY_PAUSE_S` | `10` | pause between sites in batch mode, and before the one retry when a page can't be opened, in seconds |
 | `WEBCOMPLY_HEADLESS` | `false` | `true`: browser without a window (no captcha help); same as `--headless` |
+| `WEBCOMPLY_SANDBOX` | `true` | Chromium's own sandbox for scanned pages. `false` only where it can't start (Docker, newer Ubuntu, CI); see [Dealing with shady websites](#dealing-with-shady-websites) |
 | `WEBCOMPLY_ALLOW_DOWNLOADS` | `false` | `true`: accept files that sites send instead of cancelling them (they will be listed in the evidence and report) |
 | `WEBCOMPLY_TRAFFIC_WAIT_S` | `5` | after the page has loaded, wait at most this long for network traffic to stop, in seconds |
 

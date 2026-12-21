@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Contacts another site</title></head>
+<body>
+<h1>Contacts another site</h1>
+<img src="/missing.png" alt="">
+<script>
+	document.cookie = "first=yes; path=/";
+	new Image().src = "http://other.test:" + location.port + "/ok.html?pixel=1";
+</script>
+</body>
+</html>

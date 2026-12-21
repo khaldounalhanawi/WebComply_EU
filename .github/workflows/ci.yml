@@ -9,6 +9,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       WEBCOMPLY_HEADLESS: "true"  # GitHub's runners have no screen
+      WEBCOMPLY_SANDBOX: "false"  # Ubuntu runners may refuse Chromium's sandbox; CI only opens our own test pages
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6

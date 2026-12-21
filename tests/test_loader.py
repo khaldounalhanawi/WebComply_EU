@@ -7,7 +7,7 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from webcomply.config import WebComplySettings
 from webcomply.loader import describe_navigation_error, describe_redirect, load_site, log_first_look
-from webcomply.record import FirstLook
+from webcomply.records import FirstLook
 
 
 @pytest.mark.parametrize(

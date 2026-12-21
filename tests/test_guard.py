@@ -40,6 +40,10 @@ async def test_public_site_redirecting_into_local_network_is_blocked(
 	assert first_look.error is not None
 	assert "redirect into the local network was blocked" in first_look.error
 	assert first_look.attempts == 1  # never retried
+	assert not first_look.loaded
+	port = public_site_url.rsplit(":", 1)[1]
+	# the evidence: where the site tried to send the browser, ending with the refused address
+	assert first_look.redirect_chain == [f"{public_site_url}/to-local", f"http://127.0.0.1:{port}/ok.html"]
 
 
 @pytest.mark.browser
@@ -50,6 +54,8 @@ async def test_script_navigation_into_local_network_is_blocked(
 	await session.close()
 	assert first_look.error is not None
 	assert "local network" in first_look.error
+	port = public_site_url.rsplit(":", 1)[1]
+	assert first_look.redirect_chain == [f"{public_site_url}/js-to-local", f"http://127.0.0.1:{port}/ok.html"]
 
 
 @pytest.mark.browser

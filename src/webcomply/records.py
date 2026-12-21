@@ -1,0 +1,114 @@
+from datetime import datetime
+from pathlib import Path
+
+from pydantic import BaseModel, Field, computed_field
+
+
+class RequestEntry(BaseModel):
+	"""One request the browser sent, with the answer it got. The recorder adds one entry per request."""
+
+	url: str
+	domain: str  # registrable domain, e.g. `google-analytics.com`
+	resource_type: str  # document, script, image, xhr, fetch, ...
+	method: str
+	time: datetime  # UTC, when the browser sent it
+	status: int | None = None  # None: no answer (yet), or the request failed
+	failure: str | None = None  # e.g. `net::ERR_BLOCKED_BY_CLIENT`
+	third_party: bool | None = None  # set when the first look is taken, against the final site
+
+
+class CookieEntry(BaseModel):
+	"""One cookie in the browser at the moment of the first look."""
+
+	name: str
+	value: str  # raw value (user's choice): may hold IDs, so scan folders stay private
+	domain: str
+	path: str
+	expires: datetime | None  # None: session cookie
+	http_only: bool
+	secure: bool
+	same_site: str
+	third_party: bool
+
+
+class FrameEntry(BaseModel):
+	"""An iframe on the page: its address and the text it shows (consent banners often live in one)."""
+
+	url: str
+	text: str | None  # None: the frame could not be read (gone, or still navigating)
+
+
+class DownloadEntry(BaseModel):
+	"""A file the site tried to send. Kept only when `allow_downloads` is on (saved and hashed in step 3)."""
+
+	file_name: str
+	url: str
+	time: datetime  # UTC
+	kept: bool  # False: cancelled, because downloads are off
+	file: str | None = None  # saved copy in the scan folder, e.g. `downloads/01_data.bin.download`
+	size: int | None = None  # bytes
+	sha256: str | None = None
+
+
+class PopupEntry(BaseModel):
+	"""A popup window the site tried to open. A note for the report, not a rule result (no rule covers it)."""
+
+	url: str  # where the popup was going
+	time: datetime  # UTC
+	blocked: bool  # True: stopped before loading; False: it opened (e.g. after a real click) and was closed at once
+
+
+class FirstLook(BaseModel):
+	"""What the first visit to the site showed, before any click. Node 1 fills it; the gate (node 2) reads it."""
+
+	attempts: int
+	error: str | None = None  # why the page could not be opened; None when it loaded
+	status: int | None = None  # HTTP status of the main document
+	final_url: str | None = None  # where the page ended up, after redirects
+	redirect_chain: list[str] = []  # every address the main page passed through, typed URL first; also when it failed
+	redirected_to_site: str | None = None  # set when the page ended on another site (report: IMPORTANT)
+	t_load: datetime | None = None  # load event (UTC), or when waiting for it gave up
+	load_event_fired: bool = False  # False: the load event did not come within the timeout
+	network_idle: bool = False  # False: the network was still busy after `traffic_wait_s`
+	t_snapshot: datetime | None = None  # when cookies and requests below were read (UTC)
+	text: str | None = None  # visible text of the page, including open shadow roots
+	frames: list[FrameEntry] = []
+	cookies: list[CookieEntry] = []
+	requests: list[RequestEntry] = []  # every request from the first one up to `t_snapshot`
+	downloads: list[DownloadEntry] = []
+	popups: list[PopupEntry] = []
+	html: str | None = Field(default=None, exclude=True)  # large: written to `html_file`
+	screenshot: bytes | None = Field(default=None, exclude=True)  # PNG of the viewport, written to `screenshot_file`
+	html_file: str | None = None  # paths inside the scan folder
+	screenshot_file: str | None = None
+	har_file: str | None = None  # network recording of this attempt; response bodies lie next to it
+
+	@computed_field
+	@property
+	def loaded(self) -> bool:
+		"""True when the page was opened; False when `error` says why not."""
+		return self.error is None
+
+	@computed_field
+	@property
+	def third_party_requests(self) -> int:
+		"""How many requests went to other sites than the final one (gate V4)."""
+		return sum(1 for entry in self.requests if entry.third_party)
+
+	@computed_field
+	@property
+	def third_party_domains(self) -> list[str]:
+		"""The other sites the page contacted, sorted."""
+		domains = {entry.domain for entry in self.requests if entry.third_party}
+		return sorted(domains)
+
+
+class ScanRecord(BaseModel):
+	"""Everything known about one scan. Each pipeline node adds its own fields."""
+
+	scan_id: str
+	url: str
+	site_domain: str
+	scan_dir: Path
+	started_at: datetime
+	first_look: FirstLook | None = None

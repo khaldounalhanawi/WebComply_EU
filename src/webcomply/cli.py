@@ -11,7 +11,7 @@ from webcomply.config import ScannerSetup, WebComplySettings
 from webcomply.loader import describe_redirect
 from webcomply.logging_setup import setup_logging
 from webcomply.pipeline import scan_batch
-from webcomply.record import ScanRecord
+from webcomply.records import ScanRecord
 from webcomply.urls import clean_url, read_url_file
 
 log = logging.getLogger(__name__)
@@ -70,10 +70,15 @@ def clean_url_list(raw_urls: list[str]) -> list[str]:
 
 
 def show_important_notes(records: list[ScanRecord]) -> None:
-	"""Repeat what the user must not miss at the end of the run: sites that sent the visitor to another site."""
+	"""Repeat what the user must not miss at the end of the run: sites that could not be opened, and sites that
+	sent the visitor to another site."""
 	for record in records:
 		first_look = record.first_look
-		if first_look is not None and first_look.redirected_to_site is not None:
+		if first_look is None:
+			continue
+		if not first_look.loaded:
+			typer.secho(f"NOT LOADED ({record.scan_id}): {first_look.error}", fg=typer.colors.RED, bold=True)
+		if first_look.redirected_to_site is not None:
 			note = describe_redirect(first_look)
 			typer.secho(f"IMPORTANT ({record.scan_id}): {note}", fg=typer.colors.YELLOW, bold=True)
 

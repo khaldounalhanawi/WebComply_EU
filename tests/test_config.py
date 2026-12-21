@@ -15,6 +15,7 @@ def test_defaults(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 	assert settings.scans_dir == Path("scans")
 	assert settings.timeout_s == 30.0
 	assert settings.headless is False
+	assert settings.sandbox is True
 	assert settings.allow_downloads is False
 	assert settings.traffic_wait_s == 5.0
 	assert settings.pause_s == 10.0

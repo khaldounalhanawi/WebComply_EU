@@ -1,3 +1,5 @@
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -15,6 +17,17 @@ def test_explain_missing_chromium() -> None:
 def test_explain_missing_screen_suggests_headless() -> None:
 	message = "Missing X server or $DISPLAY"
 	assert "--headless" in explain_launch_error(message, headless=False)
+
+
+@pytest.mark.parametrize(
+	"message",
+	[
+		"[FATAL:zygote_host_impl_linux.cc] No usable sandbox! If you are running on Ubuntu 23.10+ ...",
+		"Running as root without --no-sandbox is not supported.",
+	],
+)
+def test_explain_sandbox_error_suggests_turning_it_off(message: str) -> None:
+	assert "WEBCOMPLY_SANDBOX=false" in explain_launch_error(message, headless=True)
 
 
 def test_explain_other_error_keeps_first_line() -> None:
@@ -85,3 +98,32 @@ async def test_closed_browser_gives_clear_error(browser: Browser, site_url: str)
 	await browser.close()
 	with pytest.raises(BrowserUnavailableError, match="browser was closed"):
 		await open_session(browser, site_url)
+
+
+def list_page_processes() -> dict[str, str]:
+	"""Chromium page (renderer) processes from Playwright's browsers: process id -> command line."""
+	output = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True, check=True).stdout
+	processes = {}
+	for line in output.splitlines():
+		pid, _, command = line.strip().partition(" ")
+		if "--type=renderer" in command and "ms-playwright" in command:
+			processes[pid] = command
+	return processes
+
+
+@pytest.mark.browser
+@pytest.mark.skipif(sys.platform != "darwin", reason="Linux runners (CI) may refuse the sandbox; checked on macOS")
+@pytest.mark.parametrize("sandbox", [True, False])
+async def test_sandbox_setting_reaches_the_page_processes(
+	settings: WebComplySettings, site_url: str, sandbox: bool
+) -> None:
+	settings.sandbox = sandbox
+	before = list_page_processes()
+	async with open_browser(settings) as browser:
+		session = await open_session(browser, site_url)
+		await session.page.goto(f"{site_url}/ok.html")
+		new_processes = [command for pid, command in list_page_processes().items() if pid not in before]
+		await session.close()
+	assert new_processes
+	sandboxed = ["--no-sandbox" not in command for command in new_processes]
+	assert sandboxed == [sandbox] * len(new_processes)

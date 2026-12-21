@@ -3,15 +3,16 @@ import logging
 import re
 import time
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Literal
 
-from playwright.async_api import Browser, Page, Request, Response
+from playwright.async_api import Browser, Page, Response
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from webcomply.browser import BrowserSession, open_session
 from webcomply.config import WebComplySettings
-from webcomply.record import FirstLook
+from webcomply.records import FirstLook
 from webcomply.urls import find_site_domain
 
 log = logging.getLogger(__name__)
@@ -75,48 +76,50 @@ async def wait_for_state(page: Page, state: LoadState, timeout_s: float) -> bool
 	return True
 
 
-def collect_redirect_chain(response: Response, final_url: str) -> list[str]:
-	"""Every address the main page passed through: the server redirect steps, then a script redirect if any."""
-	chain = []
-	request: Request | None = response.request
-	while request is not None:
-		chain.insert(0, request.url)
-		request = request.redirected_from
-	if final_url != chain[-1]:
-		chain.append(final_url)  # moved on after loading (script or meta refresh)
+def list_redirect_chain(session: BrowserSession) -> list[str]:
+	"""Every address the main page was sent to (server steps, then script redirects), ending with the address the
+	guard refused, if any. Built from the recorder, so it is also there when loading failed."""
+	chain = list(session.recorder.route)
+	blocked_url = session.guard.blocked_url
+	if blocked_url is not None and (not chain or chain[-1] != blocked_url):
+		chain.append(blocked_url)  # a refused redirect step is never requested, so the recorder can't see it
 	return chain
 
 
-async def visit(session: BrowserSession, url: str, settings: WebComplySettings, attempt: int) -> FirstLook:
-	"""Go to `url`: wait for the document, then the load event, then a quiet network (at most `traffic_wait_s`)."""
-	page = session.page
+async def settle_page(page: Page, url: str, settings: WebComplySettings, first_look: FirstLook) -> Response | None:
+	"""Open `url` and wait: the document, then the load event, then a quiet network (at most `traffic_wait_s`)."""
 	deadline = time.monotonic() + settings.timeout_s
+	response = await page.goto(url, wait_until="domcontentloaded", timeout=settings.timeout_s * 1000)
+	if response is None:
+		return None
+	remaining_s = max(deadline - time.monotonic(), 0.001)
+	first_look.load_event_fired = await wait_for_state(page, "load", remaining_s)
+	first_look.t_load = datetime.now(UTC)
+	first_look.network_idle = await wait_for_state(page, "networkidle", settings.traffic_wait_s)
+	return response
+
+
+async def visit(session: BrowserSession, url: str, settings: WebComplySettings, attempt: int) -> FirstLook:
+	"""Go to `url` and note how it went. A failure is recorded in `error`, with the route up to it."""
+	first_look = FirstLook(attempts=attempt)
+	response = None
 	try:
-		response = await page.goto(url, wait_until="domcontentloaded", timeout=settings.timeout_s * 1000)
+		response = await settle_page(session.page, url, settings, first_look)
 		if response is None:
-			return FirstLook(attempts=attempt, error="the site sent no response")
-		remaining_s = max(deadline - time.monotonic(), 0.001)
-		load_event_fired = await wait_for_state(page, "load", remaining_s)
-		t_load = datetime.now(UTC)
-		network_idle = await wait_for_state(page, "networkidle", settings.traffic_wait_s)
+			first_look.error = "the site sent no response"
 	except PlaywrightError as error:
 		log.debug("navigation error: %s", error.message)
-		reason = session.guard.blocked_reason or describe_navigation_error(error, settings.timeout_s)
-		return FirstLook(attempts=attempt, error=reason)
-	if session.guard.blocked_reason is not None:  # the page loaded, then tried to open a refused address
-		return FirstLook(attempts=attempt, error=session.guard.blocked_reason)
-	chain = collect_redirect_chain(response, page.url)
-	final_site = find_site_domain(page.url)
-	return FirstLook(
-		attempts=attempt,
-		status=response.status,
-		final_url=page.url,
-		redirect_chain=chain,
-		redirected_to_site=final_site if final_site != find_site_domain(url) else None,
-		t_load=t_load,
-		load_event_fired=load_event_fired,
-		network_idle=network_idle,
-	)
+		first_look.error = describe_navigation_error(error, settings.timeout_s)
+	first_look.redirect_chain = list_redirect_chain(session)
+	if session.guard.blocked_reason is not None:  # refused address, before or after loading
+		first_look.error = session.guard.blocked_reason
+	if first_look.error is not None or response is None:
+		return first_look
+	final_site = find_site_domain(session.page.url)
+	first_look.status = response.status
+	first_look.final_url = session.page.url
+	first_look.redirected_to_site = final_site if final_site != find_site_domain(url) else None
+	return first_look
 
 
 def log_first_look(first_look: FirstLook) -> None:
@@ -141,16 +144,28 @@ def describe_redirect(first_look: FirstLook) -> str:
 	return f"site was redirected from {chain[0]} to {chain[-1]} (another site: {first_look.redirected_to_site})"
 
 
-async def load_site(browser: Browser, url: str, settings: WebComplySettings) -> tuple[BrowserSession, FirstLook]:
+async def open_attempt(
+	browser: Browser, url: str, settings: WebComplySettings, scan_dir: Path | None, attempt: int
+) -> tuple[BrowserSession, FirstLook]:
+	"""One try in a fresh context; with `scan_dir`, its network recording goes to `network/attempt-N.har`."""
+	har_file = f"network/attempt-{attempt}.har"
+	har_path = None if scan_dir is None else scan_dir / har_file
+	session = await open_session(browser, url, settings.allow_downloads, har_path)
+	first_look = await visit(session, url, settings, attempt)
+	if har_path is not None:
+		first_look.har_file = har_file
+	return session, first_look
+
+
+async def load_site(
+	browser: Browser, url: str, settings: WebComplySettings, scan_dir: Path | None = None
+) -> tuple[BrowserSession, FirstLook]:
 	"""Open `url` in a fresh context. If it cannot be opened, try once more in a new context after a pause."""
-	session = await open_session(browser, url, settings.allow_downloads)
-	first_look = await visit(session, url, settings, attempt=1)
+	session, first_look = await open_attempt(browser, url, settings, scan_dir, attempt=1)
 	blocked = session.guard.blocked_reason is not None
 	if first_look.error is None or first_look.error in NOT_RETRIED or blocked:
 		return session, first_look
 	log.warning("could not open the page (%s); retrying in %g s", first_look.error, settings.pause_s)
 	await session.close()
 	await asyncio.sleep(settings.pause_s)
-	session = await open_session(browser, url, settings.allow_downloads)
-	first_look = await visit(session, url, settings, attempt=2)
-	return session, first_look
+	return await open_attempt(browser, url, settings, scan_dir, attempt=2)

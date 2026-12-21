@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Opens popups by itself</title></head>
+<body>
+<h1>Opens popups by itself</h1>
+<a id="scripted" href="/link-popup.html" target="_blank">scripted</a>
+<a id="real" href="/ok.html?real-click" target="_blank">real</a>
+<a id="same-window" href="/ok.html?same-window">same window</a>
+<form id="form" action="/form-popup.html" target="_blank"></form>
+<iframe src="/popup-frame.html"></iframe>
+<script>
+	window.open("/open-popup.html");
+	document.getElementById("scripted").click();
+	document.getElementById("form").submit();
+</script>
+</body>
+</html>

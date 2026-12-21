@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Banners in shadow DOM and iframe</title></head>
+<body>
+<h1>Main page text</h1>
+<div id="shadow-host"></div>
+<div id="hidden-host"></div>
+<iframe srcdoc="<p>Frame banner text</p><button>Reject</button>"></iframe>
+<script>
+	const banner = document.getElementById("shadow-host").attachShadow({ mode: "open" });
+	banner.innerHTML = "<style>div { color: red; }</style><div>Shadow banner <button>Accept all</button></div>";
+	const hidden = document.getElementById("hidden-host").attachShadow({ mode: "open" });
+	hidden.innerHTML = '<div style="display: none">Hidden shadow text</div>';
+</script>
+</body>
+</html>
