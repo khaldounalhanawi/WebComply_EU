@@ -2,12 +2,16 @@ import logging
 import re
 from typing import Literal, NamedTuple
 
-from webcomply.records import FirstLook, GateResult
+from webcomply.gate_llm import GateAgent, ask_gate_llm
+from webcomply.records import FirstLook, GateResult, LlmCheck
 
 log = logging.getLogger(__name__)
 
 # A challenge or error page has little text. A real page that happens to contain the same words is longer.
 SHORT_PAGE_CHARS = 1000
+NEAR_EMPTY_CHARS = 200  # V5u: text alone can't confirm such a page as real
+LONG_PAGE_CHARS = 5000  # cost saver: V5 is skipped for a long page with normal traffic and no overlay
+NORMAL_THIRD_PARTY_SITES = 3  # challenge and error pages rarely contact more than one or two other sites
 
 
 class Signature(NamedTuple):
@@ -37,7 +41,7 @@ SIGNATURES = [
 	Signature("hCaptcha", "captcha", "url", r"hcaptcha\.com/captcha/.*frame=checkbox(?!-invisible)", "hCaptcha", True),
 ]
 
-# V3, checked on short pages only. Lowercase; curly apostrophes in the page text are made straight first.
+# V3, checked on short pages and on overlay text. Lowercase; curly apostrophes in the page text are made straight first.
 CAPTCHA_PHRASES = [
 	"verify you are human",
 	"verify that you are human",
@@ -109,19 +113,63 @@ def check_validity(first_look: FirstLook) -> GateResult:
 	signature = find_signature(first_look, short_page)
 	if signature is not None:
 		return GateResult(status=signature.status, rule="V2", reason=f"V2: {signature.label}", vendor=signature.vendor)
-	captcha_phrase = find_phrase(visible, CAPTCHA_PHRASES) if short_page else None
+	overlay = first_look.overlay_text or ""
+	phrase_text = f"{visible}\n{overlay}" if short_page else overlay  # overlay text counts whatever the page length
+	captcha_phrase = find_phrase(phrase_text, CAPTCHA_PHRASES)
 	if captcha_phrase is not None:
 		return GateResult(status="captcha", rule="V3", reason=f'V3: captcha phrase "{captcha_phrase}"')
 	status = first_look.status
 	if status is not None and status >= 400:
 		return GateResult(status="blocked", rule="V1", reason=f"V1: HTTP {status}")
-	error_phrase = find_phrase(visible, ERROR_PHRASES) if short_page else None
+	error_phrase = find_phrase(phrase_text, ERROR_PHRASES)
 	if error_phrase is not None:
 		return GateResult(status="blocked", rule="V3", reason=f'V3: error phrase "{error_phrase}"')
 	if not first_look.cookies and first_look.third_party_requests == 0:
 		reason = "V4: no cookies and no third-party requests (a tracker-free site, or a near-empty page)"
 		return GateResult(status="valid", rule="V4", reason=reason, gate_unsure=True)
 	return GateResult(status="valid", reason="no sign of a block, captcha or error page")
+
+
+def looks_real(first_look: FirstLook, min_chars: int) -> bool:
+	"""Python facts of a real page: more than `min_chars` of text, normal third-party traffic, no large overlay."""
+	text = first_look.text or ""
+	long_text = len(text.strip()) > min_chars
+	normal_traffic = len(first_look.third_party_domains) >= NORMAL_THIRD_PARTY_SITES
+	return long_text and normal_traffic and first_look.overlay_text is None
+
+
+def apply_llm_check(gate: GateResult, check: LlmCheck, first_look: FirstLook) -> GateResult:
+	"""Turn V5's label into the gate's answer. `gate` is the valid result of V1–V4."""
+	if check.label is None:
+		reason = f"{gate.reason}; V5 not available: {check.error}"
+		return gate.model_copy(update={"llm": check, "gate_unsure": True, "reason": reason})
+	answer = f"{check.label} ({check.short_reason})"
+	if check.label in ("captcha", "blocked", "error"):
+		if looks_real(first_look, SHORT_PAGE_CHARS):  # a label alone can't knock out a real-looking page
+			reason = f"{gate.reason}; V5 disagreed: said {answer}, but the page looks real"
+			return gate.model_copy(update={"llm": check, "gate_unsure": True, "rule": "V5u", "reason": reason})
+		status = "captcha" if check.label == "captcha" else "blocked"
+		return GateResult(status=status, rule="V5", reason=f"V5: {answer}", llm=check)
+	text = first_look.text or ""
+	near_empty = len(text.strip()) < NEAR_EMPTY_CHARS
+	if check.label == "unclear" or near_empty:
+		reason = f"{gate.reason}; V5u: {answer}" + (", near-empty page" if near_empty else "")
+		return gate.model_copy(update={"llm": check, "gate_unsure": True, "rule": "V5u", "reason": reason})
+	return gate.model_copy(update={"llm": check, "reason": f"{gate.reason}; V5: {answer}"})
+
+
+async def run_gate(first_look: FirstLook, agent: GateAgent | None) -> GateResult:
+	"""Node 2: plain checks V1–V4, then the text LLM (V5) on pages they left valid. `agent` None: AI is off."""
+	gate = check_validity(first_look)
+	if gate.status != "valid":
+		return gate
+	if agent is None:
+		reason = f"{gate.reason}; V5 off: the LLM check did not run"
+		return gate.model_copy(update={"gate_unsure": True, "reason": reason})
+	if looks_real(first_look, LONG_PAGE_CHARS):
+		return gate.model_copy(update={"reason": f"{gate.reason}; V5 skipped: long page, normal traffic, no overlay"})
+	check = await ask_gate_llm(agent, first_look)
+	return apply_llm_check(gate, check, first_look)
 
 
 def log_gate(gate: GateResult) -> None:

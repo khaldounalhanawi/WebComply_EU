@@ -72,7 +72,11 @@ class FirstLook(BaseModel):
 	load_event_fired: bool = False  # False: the load event did not come within the timeout
 	network_idle: bool = False  # False: the network was still busy after `traffic_wait_s`
 	t_snapshot: datetime | None = None  # when cookies and requests below were read (UTC)
+	title: str | None = None  # the page's <title>
 	text: str | None = None  # visible text of the page, including open shadow roots
+	# Visible text of large overlays (fixed/sticky or layered elements covering >= 30% of the viewport), e.g. a
+	# consent banner or a challenge box. None: no large overlay; empty: an overlay without readable text.
+	overlay_text: str | None = None
 	frames: list[FrameEntry] = []
 	cookies: list[CookieEntry] = []
 	requests: list[RequestEntry] = []  # every request from the first one up to `t_snapshot`
@@ -104,6 +108,17 @@ class FirstLook(BaseModel):
 		return sorted(domains)
 
 
+class LlmCheck(BaseModel):
+	"""Evidence of the gate's text-LLM call (V5): what was sent and what came back."""
+
+	model: str  # e.g. `anthropic:claude-haiku-5-5`
+	prompt_hash: str  # SHA-256 of the instructions, so a changed prompt shows up in the evidence
+	prompt: str  # the exact text sent (host, status, cleaned and shortened page text)
+	label: Literal["normal", "error", "captcha", "blocked", "unclear"] | None = None  # None: no answer
+	short_reason: str | None = None  # the LLM's one-line reason
+	error: str | None = None  # why there is no answer (no key, timeout, rate limit, malformed answer, ...)
+
+
 class GateResult(BaseModel):
 	"""The validity gate's answer (node 2): did the first look see the real site?"""
 
@@ -111,7 +126,8 @@ class GateResult(BaseModel):
 	rule: str | None = None  # the rule that decided, e.g. `V2`; None: the page did not load, or nothing was found
 	reason: str  # e.g. "V2: Cloudflare challenge page"
 	vendor: str | None = None  # bot protection, when known
-	gate_unsure: bool = False  # valid, but the page gave little to go on (V4 now, V5u later)
+	gate_unsure: bool = False  # valid, but not confirmed (V4, V5u, V5 off or failed): a human checks the screenshot
+	llm: LlmCheck | None = None  # None: V5 did not run (page already decided, cost saver, or AI off)
 
 
 class ScanRecord(BaseModel):

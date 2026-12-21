@@ -149,3 +149,26 @@ async def test_window_closed_before_snapshot(browser: Browser, site_url: str, se
 	await take_snapshot(session, first_look, settings)
 	await session.close()
 	assert first_look.error == WINDOW_CLOSED
+
+
+@pytest.mark.browser
+async def test_snapshot_reads_large_overlays_and_title(
+	browser: Browser, site_url: str, settings: WebComplySettings
+) -> None:
+	session, first_look = await load_and_snapshot(browser, f"{site_url}/overlays.html", settings)
+	await session.close()
+	assert first_look.title == "Overlays"
+	overlay = first_look.overlay_text
+	assert overlay is not None
+	assert overlay.count("Big overlay text") == 1  # nested overlay read once
+	assert "Shadow overlay text" in overlay
+	assert "Small cookie bar" not in overlay  # under 30% of the viewport
+	assert "Hidden overlay text" not in overlay
+	assert "Article text" not in overlay
+
+
+@pytest.mark.browser
+async def test_snapshot_without_large_overlay(browser: Browser, site_url: str, settings: WebComplySettings) -> None:
+	session, first_look = await load_and_snapshot(browser, f"{site_url}/no-overlay.html", settings)
+	await session.close()
+	assert first_look.overlay_text is None

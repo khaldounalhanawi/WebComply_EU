@@ -10,7 +10,9 @@ requires-python = ">=3.13"
 dependencies = [
     "playwright>=1.66.0",
     "pydantic>=2.14.4",
+    "pydantic-ai>=2.83.0",
     "pydantic-settings>=2.16.4",
+    "python-dotenv>=1.2.4",
     "rich>=15.0.0",
     "tldextract>=5.4.0",
     "typer>=0.29.3",

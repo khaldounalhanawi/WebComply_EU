@@ -2,9 +2,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+import typer
+from pydantic_ai.models.test import TestModel
 from typer.testing import CliRunner
 
-from webcomply.cli import app, build_setup, show_important_notes
+from webcomply.cli import app, build_setup, ping_ai, show_important_notes
+from webcomply.config import ScannerSetup, WebComplySettings
+from webcomply.gate_llm import create_gate_agent
 from webcomply.records import FirstLook, ScanRecord
 
 runner = CliRunner()
@@ -117,3 +121,52 @@ def test_not_loaded_note_for_failed_site(capsys: pytest.CaptureFixture[str], tmp
 	show_important_notes([record])
 	output = capsys.readouterr().out
 	assert "NOT LOADED (20261218T120000Z_example.com): domain not found (DNS)" in output
+
+
+def test_no_ai_flag_builds_no_agent(monkeypatch: pytest.MonkeyPatch) -> None:
+	monkeypatch.setenv("WEBCOMPLY_USE_AI", "true")
+	assert build_setup(None).gate_agent is not None
+	assert build_setup(None, no_ai=True).gate_agent is None
+
+
+def test_unreachable_llm_stops_a_headless_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+	monkeypatch.setenv("WEBCOMPLY_USE_AI", "true")
+	monkeypatch.setenv("WEBCOMPLY_GATE_MODEL", "anthropic:claude-haiku-5-5")  # no key here; requests are blocked
+	result = runner.invoke(app, ["scan", "example.com", "--out", str(tmp_path), "--headless"])
+	assert result.exit_code == 2
+	assert "Gate LLM not reachable" in result.output
+	assert "--no-ai" in result.output
+	assert list(tmp_path.iterdir()) == []  # stopped before any site
+
+
+def test_unreachable_llm_stops_when_no_one_can_answer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+	monkeypatch.setenv("WEBCOMPLY_USE_AI", "true")
+	result = runner.invoke(app, ["scan", "example.com", "--out", str(tmp_path)])  # visible, but input is no terminal
+	assert result.exit_code == 2
+
+
+class FakeTerminal:
+	def isatty(self) -> bool:
+		return True
+
+
+@pytest.mark.parametrize(("answer", "goes_on"), [(True, True), (False, False)])
+async def test_user_chooses_to_go_on_without_ai(
+	monkeypatch: pytest.MonkeyPatch, settings: WebComplySettings, answer: bool, goes_on: bool
+) -> None:
+	settings.headless = False
+	setup = ScannerSetup(settings=settings, gate_agent=create_gate_agent("anthropic:claude-haiku-5-5"))
+	monkeypatch.setattr("webcomply.cli.sys.stdin", FakeTerminal())
+	monkeypatch.setattr("webcomply.cli.typer.confirm", lambda *args, **kwargs: answer)
+	if goes_on:
+		checked = await ping_ai(setup)
+		assert checked.gate_agent is None
+	else:
+		with pytest.raises(typer.Exit):
+			await ping_ai(setup)
+
+
+async def test_working_llm_keeps_the_agent(settings: WebComplySettings) -> None:
+	setup = ScannerSetup(settings=settings, gate_agent=create_gate_agent(TestModel()))
+	checked = await ping_ai(setup)
+	assert checked.gate_agent is setup.gate_agent

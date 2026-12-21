@@ -4,6 +4,8 @@ from pathlib import Path
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from webcomply.gate_llm import GateAgent
+
 
 class WebComplySettings(BaseSettings):
 	"""All WebComply settings. Read from `WEBCOMPLY_*` environment variables, then `.env`."""
@@ -19,10 +21,14 @@ class WebComplySettings(BaseSettings):
 	sandbox: bool = True
 	allow_downloads: bool = False  # true: keep files a site sends (they must then go into the evidence and report)
 	traffic_wait_s: float = Field(default=5.0, ge=0)  # after the load event, wait at most this long for quiet network
+	# Gate LLM (V5), any Pydantic AI model string. The key goes in the provider's own variable (ANTHROPIC_API_KEY, ...).
+	gate_model: str = "anthropic:claude-haiku-5-5"
+	use_ai: bool = True  # false (`--no-ai`): no LLM calls; pages that pass V1–V4 are marked unsure
 
 
 @dataclass(frozen=True)
 class ScannerSetup:
-	"""How the scanner is set up; shared by all scans of one CLI run or API process (later: LLM agents, models)."""
+	"""How the scanner is set up; shared by all scans of one CLI run or API process (later: more agents, models)."""
 
 	settings: WebComplySettings
+	gate_agent: GateAgent | None = None  # None: AI is off, the gate skips V5

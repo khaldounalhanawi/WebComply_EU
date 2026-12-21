@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><title>Overlays</title></head>
+<body>
+	<p>Article text that is not part of any overlay.</p>
+	<!-- large: fixed, covers the whole viewport; its inner box is nested and must not be read twice -->
+	<div style="position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5)">
+		<div style="position: fixed; top: 20%; left: 20%; width: 60%; height: 60%; background: white">Big overlay text</div>
+	</div>
+	<!-- small: a cookie bar at the bottom, under 30% of the viewport -->
+	<div style="position: fixed; bottom: 0; left: 0; right: 0; height: 80px">Small cookie bar</div>
+	<!-- hidden: large but invisible -->
+	<div style="position: fixed; inset: 0; visibility: hidden">Hidden overlay text</div>
+	<!-- large, inside an open shadow root (like Usercentrics) -->
+	<div id="host"></div>
+	<script>
+		const root = document.getElementById("host").attachShadow({ mode: "open" });
+		root.innerHTML = '<div style="position: fixed; top: 0; left: 0; width: 50vw; height: 80vh">Shadow overlay text</div>';
+	</script>
+</body>
+</html>

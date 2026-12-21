@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from playwright.async_api import Browser, async_playwright
+from pydantic_ai import models
 
 from webcomply.browser import open_browser
 from webcomply.config import WebComplySettings
@@ -16,6 +17,14 @@ SLOW_SECONDS = 3  # how long the slow routes keep the browser waiting
 # Made-up "public" domains that Chromium resolves to the local test server (see `mapped_browser`).
 PUBLIC_HOST = "public.test"
 OTHER_HOST = "other.test"
+
+models.ALLOW_MODEL_REQUESTS = False  # tests never call a real LLM provider; TestModel / FunctionModel still work
+
+
+@pytest.fixture(autouse=True)
+def no_ai_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+	"""CLI runs in tests skip the LLM (no key here); tests of the AI path set it back on."""
+	monkeypatch.setenv("WEBCOMPLY_USE_AI", "false")
 
 
 class FixtureSiteHandler(SimpleHTTPRequestHandler):

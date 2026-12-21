@@ -31,6 +31,32 @@ VISIBLE_TEXT_JS = """() => {
 	return parts.filter((part) => part && part.trim()).join("\\n");
 }"""
 
+# Visible text of large overlays: elements that float over the page (fixed, sticky, or absolute with a z-index)
+# and cover at least `minShare` of the viewport, also inside open shadow roots. Only the outermost of nested
+# overlays is read. Returns null when there is none. Text inside an iframe in the overlay is not included.
+OVERLAY_TEXT_JS = """(minShare) => {
+	const viewArea = window.innerWidth * window.innerHeight;
+	const found = [];
+	const isLayered = (style) => style.position === "fixed" || style.position === "sticky"
+		|| (style.position === "absolute" && parseInt(style.zIndex, 10) >= 10);
+	const visit = (root) => {
+		for (const element of root.querySelectorAll("*")) {
+			if (element.shadowRoot) visit(element.shadowRoot);
+			if (!isLayered(getComputedStyle(element))) continue;
+			if (!element.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+			const box = element.getBoundingClientRect();
+			const width = Math.min(box.right, window.innerWidth) - Math.max(box.left, 0);
+			const height = Math.min(box.bottom, window.innerHeight) - Math.max(box.top, 0);
+			if (width > 0 && height > 0 && width * height >= minShare * viewArea) found.push(element);
+		}
+	};
+	visit(document);
+	const outer = found.filter((element) => !found.some((other) => other !== element && other.contains(element)));
+	if (outer.length === 0) return null;
+	return outer.map((element) => (element.innerText || "").trim()).filter((text) => text).join("\\n");
+}"""
+OVERLAY_SHARE = 0.3  # an overlay counts as large from 30% of the viewport (user's choice)
+
 
 async def read_frame_text(frame: Frame) -> str | None:
 	"""Visible text of one frame; None if it can't be read (detached, or navigating right now)."""
@@ -114,7 +140,9 @@ async def take_snapshot(session: BrowserSession, first_look: FirstLook, settings
 	try:
 		await collect_network(session, first_look, site)
 		if loaded:
+			first_look.title = await page.title()
 			first_look.text = await read_frame_text(page.main_frame)
+			first_look.overlay_text = await page.evaluate(OVERLAY_TEXT_JS, OVERLAY_SHARE)
 			first_look.frames = await read_frames(page)
 			first_look.html = await page.content()
 			first_look.screenshot = await take_screenshot(page, settings.timeout_s)
@@ -129,12 +157,13 @@ def log_snapshot(first_look: FirstLook) -> None:
 	if first_look.t_snapshot is None:
 		return
 	log.info(
-		"first look: %d requests (%d to %d other sites), %d cookies, %d frames",
+		"first look: %d requests (%d to %d other sites), %d cookies, %d frames, %s",
 		len(first_look.requests),
 		first_look.third_party_requests,
 		len(first_look.third_party_domains),
 		len(first_look.cookies),
 		len(first_look.frames),
+		"no large overlay" if first_look.overlay_text is None else "large overlay",
 	)
 	log.debug("other sites contacted: %s", ", ".join(first_look.third_party_domains) or "none")
 	if first_look.downloads:

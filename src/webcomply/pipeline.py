@@ -8,7 +8,7 @@ from playwright.async_api import Browser
 
 from webcomply.active_scan import current_scan_dir
 from webcomply.config import ScannerSetup, WebComplySettings
-from webcomply.gate import check_validity, log_gate
+from webcomply.gate import log_gate, run_gate
 from webcomply.loader import load_site, log_first_look
 from webcomply.records import FirstLook, ScanRecord
 from webcomply.snapshot import log_snapshot, take_snapshot
@@ -66,7 +66,7 @@ async def scan(url: str, setup: ScannerSetup, browser: Browser) -> ScanRecord:
 		settings = setup.settings
 		log.debug("timeout %gs, traffic wait %gs, dir %s", settings.timeout_s, settings.traffic_wait_s, record.scan_dir)
 		first_look = await take_first_look(browser, record, settings)
-		record.gate = check_validity(first_look)
+		record.gate = await run_gate(first_look, setup.gate_agent)
 		log_gate(record.gate)
 		log.info("scan %s finished", record.scan_id)
 	finally:
