@@ -6,7 +6,7 @@ import typer
 from pydantic_ai.models.test import TestModel
 from typer.testing import CliRunner
 
-from webcomply.cli import app, build_setup, ping_ai, show_important_notes
+from webcomply.cli import app, build_setup, probe_ai, show_important_notes
 from webcomply.config import ScannerSetup, WebComplySettings
 from webcomply.gate_llm import create_gate_agent
 from webcomply.records import FirstLook, ScanRecord
@@ -159,14 +159,14 @@ async def test_user_chooses_to_go_on_without_ai(
 	monkeypatch.setattr("webcomply.cli.sys.stdin", FakeTerminal())
 	monkeypatch.setattr("webcomply.cli.typer.confirm", lambda *args, **kwargs: answer)
 	if goes_on:
-		checked = await ping_ai(setup)
+		checked = await probe_ai(setup)
 		assert checked.gate_agent is None
 	else:
 		with pytest.raises(typer.Exit):
-			await ping_ai(setup)
+			await probe_ai(setup)
 
 
 async def test_working_llm_keeps_the_agent(settings: WebComplySettings) -> None:
 	setup = ScannerSetup(settings=settings, gate_agent=create_gate_agent(TestModel()))
-	checked = await ping_ai(setup)
+	checked = await probe_ai(setup)
 	assert checked.gate_agent is setup.gate_agent

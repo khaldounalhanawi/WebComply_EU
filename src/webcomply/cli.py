@@ -11,7 +11,7 @@ from pydantic import ValidationError
 
 from webcomply.browser import BrowserUnavailableError, open_browser
 from webcomply.config import ScannerSetup, WebComplySettings
-from webcomply.gate_llm import check_gate_model, create_gate_agent
+from webcomply.gate_llm import create_gate_agent, ping_gate_model
 from webcomply.loader import describe_redirect
 from webcomply.logging_setup import setup_logging
 from webcomply.pipeline import scan_batch
@@ -57,13 +57,13 @@ def build_setup(
 	return ScannerSetup(settings=settings, gate_agent=gate_agent)
 
 
-async def ping_ai(setup: ScannerSetup) -> ScannerSetup:
+async def probe_ai(setup: ScannerSetup) -> ScannerSetup:
 	"""Before any site: make sure the gate's LLM answers. If not, the user chooses to go on without AI or to stop.
 	Without a person to ask (headless, or input is not a terminal) the run stops: nothing runs without AI silently."""
 	if setup.gate_agent is None:
 		log.warning("AI is off: the gate's LLM check (V5) is skipped, pages that pass V1–V4 are marked unsure")
 		return setup
-	problem = await check_gate_model(setup.gate_agent)
+	problem = await ping_gate_model(setup.gate_agent)
 	if problem is None:
 		log.info("gate LLM ready (%s)", setup.settings.gate_model)
 		return setup
@@ -78,7 +78,7 @@ async def ping_ai(setup: ScannerSetup) -> ScannerSetup:
 
 async def scan_with_browser(urls: list[str], setup: ScannerSetup) -> list[ScanRecord]:
 	"""Check the LLM, then start one browser for the whole run and scan the sites in it."""
-	setup = await ping_ai(setup)
+	setup = await probe_ai(setup)
 	async with open_browser(setup.settings) as browser:
 		return await scan_batch(urls, setup, browser)
 

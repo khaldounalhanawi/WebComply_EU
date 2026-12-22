@@ -9,7 +9,7 @@ from pydantic_ai import Agent
 from pydantic_ai.models import Model
 from pydantic_ai.settings import ModelSettings
 
-from webcomply.records import FirstLook, LlmCheck
+from webcomply.records import FirstLook, LlmCallRecord
 
 log = logging.getLogger(__name__)
 
@@ -35,7 +35,8 @@ PROMPT_HASH = hashlib.sha256(INSTRUCTIONS.encode()).hexdigest()
 
 # Temperature 0 for repeatable answers; a small answer; no SDK retries (`ATTEMPTS` decides).
 GATE_SETTINGS = ModelSettings(temperature=0, max_tokens=150, timeout=15, max_retries=0)
-PROBE_SETTINGS = ModelSettings(max_tokens=10, timeout=15, max_retries=0)
+PING_PROMPT = "Reply with the single word OK."  # the startup check's tiny call
+PING_SETTINGS = ModelSettings(max_tokens=10, timeout=15, max_retries=0)
 
 # Control characters and invisible direction / zero-width marks, which can hide text from a human reader.
 HIDDEN_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]")
@@ -101,30 +102,30 @@ def describe_llm_error(error: Exception) -> str:
 	return f"{type(error).__name__}: {message}"[:200]
 
 
-async def ask_gate_llm(agent: GateAgent, first_look: FirstLook) -> LlmCheck:
+async def ask_gate_llm(agent: GateAgent, first_look: FirstLook) -> LlmCallRecord:
 	"""V5: ask the LLM what the page is. Never raises: after `ATTEMPTS` failures, `error` says why."""
 	prompt = build_prompt(first_look)
-	check = LlmCheck(model=describe_model(agent), prompt_hash=PROMPT_HASH, prompt=prompt)
+	llm_call = LlmCallRecord(model=describe_model(agent), prompt_hash=PROMPT_HASH, prompt=prompt)
 	for attempt in range(1, ATTEMPTS + 1):
 		try:
 			result = await agent.run(prompt)
 		except Exception as error:  # any failure (no key, timeout, rate limit, bad answer): the scan goes on
-			check.error = describe_llm_error(error)
-			log.warning("gate LLM failed (attempt %d of %d): %s", attempt, ATTEMPTS, check.error)
+			llm_call.error = describe_llm_error(error)
+			log.warning("gate LLM failed (attempt %d of %d): %s", attempt, ATTEMPTS, llm_call.error)
 			continue
 		reason = " ".join(result.output.short_reason.split())
-		check.label = result.output.label
-		check.short_reason = reason[:REASON_BUDGET]
-		check.error = None
-		return check
-	return check
+		llm_call.label = result.output.label
+		llm_call.short_reason = reason[:REASON_BUDGET]
+		llm_call.error = None
+		return llm_call
+	return llm_call
 
 
-async def check_gate_model(agent: GateAgent) -> str | None:
+async def ping_gate_model(agent: GateAgent) -> str | None:
 	"""Startup check: one tiny call to the gate's model. None if it answered, else why not."""
 	try:
-		probe = Agent(agent.model, model_settings=PROBE_SETTINGS)
-		await probe.run("Reply with the single word OK.")
+		ping_agent = Agent(agent.model, model_settings=PING_SETTINGS)
+		await ping_agent.run(PING_PROMPT)
 	except Exception as error:  # wrong model name, no or wrong key, no credit, local model missing, ...
 		return describe_llm_error(error)
 	return None

@@ -308,7 +308,7 @@ async def test_scan_of_a_page_that_did_not_load_is_blocked(
 
 
 @pytest.mark.browser
-async def test_scan_records_the_llm_check(browser: Browser, site_url: str, settings: WebComplySettings) -> None:
+async def test_scan_records_the_llm_call(browser: Browser, site_url: str, settings: WebComplySettings) -> None:
 	setup = ScannerSetup(settings=settings, gate_agent=make_agent("normal"))
 	record = await scan(f"{site_url}/third-party.html", setup, browser)
 	assert record.gate is not None

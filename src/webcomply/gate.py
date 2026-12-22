@@ -3,7 +3,7 @@ import re
 from typing import Literal, NamedTuple
 
 from webcomply.gate_llm import GateAgent, ask_gate_llm
-from webcomply.records import FirstLook, GateResult, LlmCheck
+from webcomply.records import FirstLook, GateResult, LlmCallRecord
 
 log = logging.getLogger(__name__)
 
@@ -138,24 +138,24 @@ def looks_real(first_look: FirstLook, min_chars: int) -> bool:
 	return long_text and normal_traffic and first_look.overlay_text is None
 
 
-def apply_llm_check(gate: GateResult, check: LlmCheck, first_look: FirstLook) -> GateResult:
+def apply_llm_answer(gate: GateResult, llm_call: LlmCallRecord, first_look: FirstLook) -> GateResult:
 	"""Turn V5's label into the gate's answer. `gate` is the valid result of V1–V4."""
-	if check.label is None:
-		reason = f"{gate.reason}; V5 not available: {check.error}"
-		return gate.model_copy(update={"llm": check, "gate_unsure": True, "reason": reason})
-	answer = f"{check.label} ({check.short_reason})"
-	if check.label in ("captcha", "blocked", "error"):
+	if llm_call.label is None:
+		reason = f"{gate.reason}; V5 not available: {llm_call.error}"
+		return gate.model_copy(update={"llm": llm_call, "gate_unsure": True, "reason": reason})
+	answer = f"{llm_call.label} ({llm_call.short_reason})"
+	if llm_call.label in ("captcha", "blocked", "error"):
 		if looks_real(first_look, SHORT_PAGE_CHARS):  # a label alone can't knock out a real-looking page
 			reason = f"{gate.reason}; V5 disagreed: said {answer}, but the page looks real"
-			return gate.model_copy(update={"llm": check, "gate_unsure": True, "rule": "V5u", "reason": reason})
-		status = "captcha" if check.label == "captcha" else "blocked"
-		return GateResult(status=status, rule="V5", reason=f"V5: {answer}", llm=check)
+			return gate.model_copy(update={"llm": llm_call, "gate_unsure": True, "rule": "V5u", "reason": reason})
+		status = "captcha" if llm_call.label == "captcha" else "blocked"
+		return GateResult(status=status, rule="V5", reason=f"V5: {answer}", llm=llm_call)
 	text = first_look.text or ""
 	near_empty = len(text.strip()) < NEAR_EMPTY_CHARS
-	if check.label == "unclear" or near_empty:
+	if llm_call.label == "unclear" or near_empty:
 		reason = f"{gate.reason}; V5u: {answer}" + (", near-empty page" if near_empty else "")
-		return gate.model_copy(update={"llm": check, "gate_unsure": True, "rule": "V5u", "reason": reason})
-	return gate.model_copy(update={"llm": check, "reason": f"{gate.reason}; V5: {answer}"})
+		return gate.model_copy(update={"llm": llm_call, "gate_unsure": True, "rule": "V5u", "reason": reason})
+	return gate.model_copy(update={"llm": llm_call, "reason": f"{gate.reason}; V5: {answer}"})
 
 
 async def run_gate(first_look: FirstLook, agent: GateAgent | None) -> GateResult:
@@ -168,8 +168,8 @@ async def run_gate(first_look: FirstLook, agent: GateAgent | None) -> GateResult
 		return gate.model_copy(update={"gate_unsure": True, "reason": reason})
 	if looks_real(first_look, LONG_PAGE_CHARS):
 		return gate.model_copy(update={"reason": f"{gate.reason}; V5 skipped: long page, normal traffic, no overlay"})
-	check = await ask_gate_llm(agent, first_look)
-	return apply_llm_check(gate, check, first_look)
+	llm_call = await ask_gate_llm(agent, first_look)
+	return apply_llm_answer(gate, llm_call, first_look)
 
 
 def log_gate(gate: GateResult) -> None:

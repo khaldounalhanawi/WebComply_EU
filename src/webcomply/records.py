@@ -108,8 +108,8 @@ class FirstLook(BaseModel):
 		return sorted(domains)
 
 
-class LlmCheck(BaseModel):
-	"""Evidence of the gate's text-LLM call (V5): what was sent and what came back."""
+class LlmCallRecord(BaseModel):
+	"""Record of one LLM call for the evidence: what was sent and what came back (gate V5; later other LLM steps)."""
 
 	model: str  # e.g. `anthropic:claude-haiku-5-5`
 	prompt_hash: str  # SHA-256 of the instructions, so a changed prompt shows up in the evidence
@@ -127,7 +127,7 @@ class GateResult(BaseModel):
 	reason: str  # e.g. "V2: Cloudflare challenge page"
 	vendor: str | None = None  # bot protection, when known
 	gate_unsure: bool = False  # valid, but not confirmed (V4, V5u, V5 off or failed): a human checks the screenshot
-	llm: LlmCheck | None = None  # None: V5 did not run (page already decided, cost saver, or AI off)
+	llm: LlmCallRecord | None = None  # None: V5 did not run (page already decided, cost saver, or AI off)
 
 
 class ScanRecord(BaseModel):
