@@ -17,13 +17,15 @@ NORMAL_THIRD_PARTY_SITES = 3  # challenge and error pages rarely contact more th
 class Signature(NamedTuple):
 	"""A sign of a bot-protection page (V2), searched in the lowercased page code or request and frame addresses."""
 
-	vendor: str
+	vendor: str | None  # None: a general sign that fits any site, not one vendor's
 	status: Literal["captcha", "blocked"]
 	place: Literal["html", "url"]
 	pattern: str  # regular expression
 	label: str  # for the reason, e.g. "Cloudflare challenge page"
 	short_page_only: bool = False  # the widget also sits on normal pages (login forms), so only a short page counts
 
+
+CAPTCHA_FORM = r"<form[^>]*\saction\s*=\s*[\"']?[^\"'\s>]*captcha"  # a form whose `action` address has "captcha"
 
 # Only signs of a challenge or block page, never a vendor's script alone: protected sites load those on every page.
 # The first match wins, so a vendor's block page comes before its captcha.
@@ -39,6 +41,9 @@ SIGNATURES = [
 	# Visible checkbox widgets only (`size=normal`, `frame=checkbox`); the invisible ones never ask the visitor.
 	Signature("reCAPTCHA", "captcha", "url", r"/recaptcha/(api2|enterprise)/anchor\?.*size=normal", "reCAPTCHA", True),
 	Signature("hCaptcha", "captcha", "url", r"hcaptcha\.com/captcha/.*frame=checkbox(?!-invisible)", "hCaptcha", True),
+	# A site's own bot check: a short page whose form sends its answer to a captcha address (e.g. a "continue" button
+	# posting to `/errors/validateCaptcha`). Last, so a known vendor's sign names the vendor first.
+	Signature(None, "captcha", "html", CAPTCHA_FORM, "captcha form on a short page", True),
 ]
 
 # V3, checked on short pages and on overlay text. Lowercase; curly apostrophes in the page text are made straight first.

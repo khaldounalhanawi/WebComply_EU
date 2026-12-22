@@ -29,11 +29,19 @@ uv run webcomply batch urls.txt                   # scan every site listed in a 
 
 | Command | Options |
 |---|---|
-| `scan URL` | `--out DIR` folder for scan output (default `scans/`), `--timeout S` page load timeout in seconds, `--headless`, `--no-ai` |
-| `batch URL_FILE` | `--out DIR` folder for scan output (default `scans/`), `--headless`, `--no-ai` |
+| `scan URL` | `--out DIR` folder for scan output (default `scans/`), `--timeout S` page load timeout in seconds, `--headless`, `--no-ai`, `--captcha ask\|defer\|skip` |
+| `batch URL_FILE` | `--out DIR` folder for scan output (default `scans/`), `--headless`, `--no-ai`, `--captcha ask\|defer\|skip` |
 | any command | `-v` / `--verbose` before the command shows debug output, e.g. `webcomply -v scan example.com` |
 
-**Browser.** Each run starts one Chromium window and opens every site in a fresh, separate session (no cookies carried over), with German language and Berlin time zone. The window is visible so you can watch, and so you can solve a captcha when asked (coming later). `--headless` runs it without a window. If a page can't be opened at all (no connection, DNS error, timeout), the scan tries once more after the pause (10 s) and then records the reason. If you close the window yourself, that site is skipped, not retried.
+**Browser.** Each run starts one Chromium window and opens every site in a fresh, separate session (no cookies carried over), with German language and Berlin time zone. The window is visible so you can watch, and so you can solve a captcha when asked. `--headless` runs it without a window. If a page can't be opened at all (no connection, DNS error, timeout), the scan tries once more after the pause (10 s) and then records the reason. If you close the window yourself, that site is skipped, not retried.
+
+**Captcha sites.** A site that shows a captcha or bot challenge doesn't hold up the others: it is handled after the rest of the run. `--captcha` (setting `WEBCOMPLY_CAPTCHA_MODE`) says how:
+
+- `ask` (default): at the end, the terminal beeps and asks once, `N sites need a captcha. Solve now (yes) or list them for a later run (defer)?`. With `yes`, each site is opened again in a fresh session and given 2 seconds; sometimes the captcha doesn't come back or clears itself, and the scan goes on normally. If it does, the window comes to the front, the terminal beeps, and you solve it in the window. You have `WEBCOMPLY_CAPTCHA_WAIT_S` seconds (default 180) for one site, however many pages the challenge goes through. The scan goes on by itself once the page moves on to one without a captcha; if it doesn't move on, type `done` + Enter. Type `abort` + Enter to skip the site: nothing is kept of it, its scan folder is deleted. Closing the window during the wait records the site as captcha. Ctrl+C stops the whole run. The page after the captcha is scanned as a fresh first visit; cookies that were already in the browser then (set while you solved it, like `cf_clearance`) are listed as `cookies_from_captcha` and not held against the site. If you click the cookie banner by mistake while solving, the scan can't tell: the record says a human helped (`human_assisted`), so check before you rely on it, or abort. In a headless run, or when nobody can answer, `ask` works like `skip`.
+- `defer`: the captcha sites are written to `scans/pending_captcha_<time>.txt`, an ordinary batch file. Scan them later with `webcomply batch scans/pending_captcha_<time>.txt` (the run prints the exact command).
+- `skip`: the sites are only recorded as captcha.
+
+Sites that block the scan outright are always recorded as blocked: no one can solve a block, and WebComply doesn't try to get around it.
 
 See [Dealing with shady websites](#dealing-with-shady-websites) for how the scan protects your machine.
 
@@ -122,6 +130,8 @@ Settings come from environment variables or a `.env` file in the project folder.
 | `WEBCOMPLY_TRAFFIC_WAIT_S` | `5` | after the page has loaded, wait at most this long for network traffic to stop, in seconds |
 | `WEBCOMPLY_GATE_MODEL` | `anthropic:claude-haiku-5-5` | model for the gate's text check, any [Pydantic AI model](https://ai.pydantic.dev/models/); a fast, small tier is enough |
 | `WEBCOMPLY_USE_AI` | `true` | `false`: no LLM calls; same as `--no-ai` |
+| `WEBCOMPLY_CAPTCHA_MODE` | `ask` | captcha sites: `ask`, `defer` or `skip` (see Captcha sites); same as `--captcha` |
+| `WEBCOMPLY_CAPTCHA_WAIT_S` | `180` | your time to solve one captcha, in seconds |
 | `ANTHROPIC_API_KEY` (or your provider's key variable) | — | key for the gate model |
 
 Command-line options override these values.

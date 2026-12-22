@@ -1,3 +1,4 @@
+import io
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -6,7 +7,7 @@ import typer
 from pydantic_ai.models.test import TestModel
 from typer.testing import CliRunner
 
-from webcomply.cli import app, build_setup, probe_ai, show_important_notes
+from webcomply.cli import TerminalPrompter, app, build_setup, find_prompter, probe_ai, show_important_notes
 from webcomply.config import ScannerSetup, WebComplySettings
 from webcomply.gate_llm import create_gate_agent
 from webcomply.records import FirstLook, ScanRecord
@@ -170,3 +171,54 @@ async def test_working_llm_keeps_the_agent(settings: WebComplySettings) -> None:
 	setup = ScannerSetup(settings=settings, gate_agent=create_gate_agent(TestModel()))
 	checked = await probe_ai(setup)
 	assert checked.gate_agent is setup.gate_agent
+
+
+def test_captcha_option_overrides_setting(monkeypatch: pytest.MonkeyPatch) -> None:
+	monkeypatch.setenv("WEBCOMPLY_CAPTCHA_MODE", "skip")
+	assert build_setup(None).settings.captcha_mode == "skip"
+	assert build_setup(None, captcha="defer").settings.captcha_mode == "defer"
+
+
+def test_bad_captcha_option_is_refused(tmp_path: Path) -> None:
+	result = runner.invoke(app, ["scan", "example.com", "--out", str(tmp_path), "--captcha", "solve"])
+	assert result.exit_code == 2
+
+
+def test_no_one_to_ask_in_headless_mode(monkeypatch: pytest.MonkeyPatch, settings: WebComplySettings) -> None:
+	monkeypatch.setattr("webcomply.cli.sys.stdin", FakeTerminal())
+	assert find_prompter(ScannerSetup(settings=settings)) is None  # the test settings are headless
+	settings.headless = False
+	assert isinstance(find_prompter(ScannerSetup(settings=settings)), TerminalPrompter)
+
+
+def test_no_one_to_ask_without_a_terminal(settings: WebComplySettings) -> None:
+	settings.headless = False
+	assert find_prompter(ScannerSetup(settings=settings)) is None  # pytest's input is no terminal
+
+
+@pytest.mark.parametrize(
+	("typed", "solve_now"), [("yes\n", True), ("defer\n", False), ("\n", True), ("maybe\ndefer\n", False)]
+)
+async def test_terminal_prompter_asks(
+	monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], typed: str, solve_now: bool
+) -> None:
+	monkeypatch.setattr("sys.stdin", io.StringIO(typed))  # the real typer.prompt reads these lines
+	assert await TerminalPrompter().confirm_captcha_round(2) is solve_now
+	output = capsys.readouterr().out
+	assert output.startswith("2 sites need a captcha")
+	if typed.startswith("maybe"):
+		assert "is not one of" in output  # a wrong answer is asked again
+
+
+@pytest.mark.browser
+def test_batch_defers_captcha_sites(tmp_path: Path, site_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+	monkeypatch.setenv("WEBCOMPLY_PAUSE_S", "0")
+	monkeypatch.setenv("WEBCOMPLY_TRAFFIC_WAIT_S", "0")
+	url_file = tmp_path / "urls.txt"
+	url_file.write_text(f"{site_url}/challenge\n{site_url}/ok.html\n", encoding="utf-8")
+	out = tmp_path / "scans"
+	result = runner.invoke(app, ["batch", str(url_file), "--out", str(out), "--headless", "--captcha", "defer"])
+	assert result.exit_code == 0
+	pending = list(out.glob("pending_captcha_*.txt"))
+	assert len(pending) == 1
+	assert f"{site_url}/challenge" in pending[0].read_text(encoding="utf-8")

@@ -27,8 +27,17 @@ def no_ai_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
 	monkeypatch.setenv("WEBCOMPLY_USE_AI", "false")
 
 
+CHALLENGE_PAGE = "<title>Just a moment...</title><script>window._cf_chl_opt = {};</script>"
+REAL_PAGE = (
+	"<h1>Welcome to the shop</h1><p>Our products and news.</p>"
+	'<script>setTimeout(() => { document.cookie = "site_tracker=1; path=/"; }, 500);</script>'
+)
+
+
 class FixtureSiteHandler(SimpleHTTPRequestHandler):
 	"""Serves tests/fixtures/site/, plus a few routes that misbehave on purpose."""
+
+	seen_paths: set[str] = set()  # for `/challenge-once`, shared by all requests of the test run
 
 	def __init__(self, *args, **kwargs) -> None:
 		super().__init__(*args, directory=str(SITE_DIR), **kwargs)
@@ -45,7 +54,27 @@ class FixtureSiteHandler(SimpleHTTPRequestHandler):
 		elif self.path == "/js-to-local":
 			self.send_page(f'<script>location.href = "http://127.0.0.1:{self.port}/ok.html";</script>')
 		elif self.path == "/challenge":  # looks like a bot-protection challenge page, with its usual 403
-			self.send_page("<title>Just a moment...</title><script>window._cf_chl_opt = {};</script>", status=403)
+			self.send_page(CHALLENGE_PAGE, status=403)
+		elif self.path.startswith("/challenge-once"):  # challenge on the first visit only; add ?id=... per test
+			self.send_challenge_once()
+		elif self.path.startswith(
+			"/challenge-clears"
+		):  # 1st visit a challenge; later ones clear themselves after 1.5 s
+			self.send_challenge_that_clears()
+		elif self.path.startswith("/challenge-slow"):  # a challenge whose load event takes long (slow image)
+			self.send_page(CHALLENGE_PAGE + '<img src="/slow-image">', status=403)
+		elif self.path.startswith("/challenge-reloads"):  # a challenge that moves on to another challenge
+			reload_script = '<script>setTimeout(() => location.href = "/challenge", 300);</script>'
+			self.send_page(CHALLENGE_PAGE + reload_script, status=403)
+		elif self.path.startswith("/captcha-solved"):  # like a solved challenge: clearance cookie, then the real page
+			self.send_response(302)
+			self.send_header("Set-Cookie", "cf_clearance=solved; Path=/")
+			self.send_header("Location", "/real-page")
+			self.end_headers()
+		elif self.path.startswith("/captcha-solve"):  # a challenge the "human" solves by following its link
+			self.send_page(CHALLENGE_PAGE + '<a id="solve" href="/captcha-solved">I am human</a>', status=403)
+		elif self.path.startswith("/real-page"):  # sets its own cookie a little later, like a tracker script
+			self.send_page(REAL_PAGE)
 		elif self.path == "/error-page":  # an error page that still answers 200
 			self.send_page("<h1>Sorry, this site can’t be reached right now.</h1>")
 		elif self.path == "/download":
@@ -64,6 +93,24 @@ class FixtureSiteHandler(SimpleHTTPRequestHandler):
 	def port(self) -> int:
 		host = self.headers["Host"]  # e.g. public.test:54321
 		return int(host.rsplit(":", 1)[1])
+
+	def send_challenge_that_clears(self) -> None:
+		if self.path not in self.seen_paths:
+			self.seen_paths.add(self.path)
+			self.send_page(CHALLENGE_PAGE, status=403)
+			return
+		clearing = (
+			'<script>document.cookie = "cf_chl=1; path=/";'
+			' setTimeout(() => location.href = "/real-page", 1500);</script>'
+		)
+		self.send_page(CHALLENGE_PAGE + clearing, status=403)
+
+	def send_challenge_once(self) -> None:
+		if self.path in self.seen_paths:
+			self.send_page("<h1>Welcome</h1><p>The real page.</p>")
+			return
+		self.seen_paths.add(self.path)
+		self.send_page(CHALLENGE_PAGE, status=403)
 
 	def send_page(self, body: str, status: int = 200) -> None:
 		self.send_response(status)

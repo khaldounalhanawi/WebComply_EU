@@ -22,6 +22,11 @@ class NetworkRecorder:
 		self.route: list[str] = []  # every address the main page was sent to, redirect steps included
 		self.entries: dict[Request, RequestEntry] = {}
 		self.main_frame: Frame | None = None
+		self.main_document: RequestEntry | None = None  # the main page's latest document request (its HTTP status)
+		# Where the main page's latest navigation began, redirect steps included: (request index, route index)
+		self.navigation_start: tuple[int, int] = (0, 0)
+		# Node 3: a new look can begin in the same context after a captcha; earlier traffic belongs to the captcha
+		self.look_start: tuple[int, int] = (0, 0)
 
 	def attach(self, context: BrowserContext, page: Page) -> None:
 		self.main_frame = page.main_frame
@@ -30,9 +35,29 @@ class NetworkRecorder:
 		context.on("requestfailed", self.on_failed)
 		page.on("download", self.on_download)
 
+	def start_look(self, start: tuple[int, int]) -> None:
+		"""Begin a new look at `start` (request index, route index): `look_requests` and `look_route` leave out
+		everything before it. The HAR keeps the whole session."""
+		self.look_start = start
+
+	def mark_now(self) -> tuple[int, int]:
+		"""The current end of the recording, as a start for `start_look`."""
+		return (len(self.requests), len(self.route))
+
+	@property
+	def look_requests(self) -> list[RequestEntry]:
+		return self.requests[self.look_start[0] :]
+
+	@property
+	def look_route(self) -> list[str]:
+		return self.route[self.look_start[1] :]
+
 	def on_request(self, request: Request) -> None:
 		if not request.url.startswith(("http://", "https://")):
 			return  # data: and blob: addresses never leave the browser
+		main_navigation = request.is_navigation_request() and self.is_main_frame(request)
+		if main_navigation and request.redirected_from is None:
+			self.navigation_start = self.mark_now()
 		entry = RequestEntry(
 			url=request.url,
 			domain=find_site_domain(request.url),
@@ -42,8 +67,9 @@ class NetworkRecorder:
 		)
 		self.requests.append(entry)
 		self.entries[request] = entry
-		if request.is_navigation_request() and self.is_main_frame(request):
+		if main_navigation:
 			self.route.append(request.url)
+			self.main_document = entry
 
 	def is_main_frame(self, request: Request) -> bool:
 		try:

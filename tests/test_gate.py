@@ -87,6 +87,51 @@ def test_v2_signature_in_request_address(url: str, status: str) -> None:
 	assert gate.rule == "V2"
 
 
+SHOP_BOT_CHECK_TEXT = "Klicke auf die Schaltfläche unten, um mit dem Einkauf fortzufahren\nWeiter shoppen"
+
+
+@pytest.mark.parametrize(
+	"form",
+	[
+		'<form method="get" action="/errors_page/validateCaptcha"><button>Weiter shoppen</button></form>',  # Amazon
+		"<form action='https://shop.example/verify/captcha/check' method='post'><img src='c.jpg'></form>",
+		'<FORM ACTION="/Captcha/Submit"><input name="answer"></FORM>',  # page code is lowercased first
+		"<form method=post action = /captcha/check><button>Go</button></form>",  # spaces, no quotes
+	],
+)
+def test_v2_captcha_form_on_short_page(form: str) -> None:
+	gate = check_validity(make_first_look(html=f"<h4>Please continue</h4>{form}", text=SHOP_BOT_CHECK_TEXT))
+	assert gate.status == "captcha"
+	assert gate.rule == "V2"
+	assert gate.vendor is None
+	assert gate.reason == "V2: captcha form on a short page"
+
+
+def test_v2_captcha_form_on_long_page_does_not_count() -> None:
+	# e.g. a contact form with its own captcha at the bottom of a real page
+	gate = check_validity(make_first_look(html='<form action="/contact/captcha-check"></form>'))
+	assert gate.status == "valid"
+
+
+@pytest.mark.parametrize(
+	"html",
+	[
+		'<form action="/login"><input name="captcha_answer"></form>',  # only the field is called captcha
+		'<a href="/errors/validateCaptcha">help</a>',  # a link, not a form
+		'<form data-action="/captcha" action="/search"></form>',  # another attribute ending in "action"
+	],
+)
+def test_v2_captcha_word_outside_a_form_address_does_not_count(html: str) -> None:
+	gate = check_validity(make_first_look(html=html, text="Sign in to continue."))
+	assert gate.status == "valid"
+
+
+def test_v2_known_vendor_named_before_the_captcha_form() -> None:
+	html = "<form action='/captcha/verify'><div id='px-captcha'></div></form>"
+	gate = check_validity(make_first_look(html=html, text="Press and hold."))
+	assert gate.vendor == "HUMAN"
+
+
 def test_v2_vendor_script_alone_does_not_count() -> None:
 	scripts = [make_tracker("https://js.datadome.co/tags.js"), make_tracker("https://example.com/cdn-cgi/zaraz/s.js")]
 	gate = check_validity(make_first_look(requests=scripts, html="<script src='turnstile/v0/api.js'></script>"))

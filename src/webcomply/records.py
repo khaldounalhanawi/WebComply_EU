@@ -130,6 +130,40 @@ class GateResult(BaseModel):
 	llm: LlmCallRecord | None = None  # None: V5 did not run (page already decided, cost saver, or AI off)
 
 
+CaptchaOutcome = Literal[
+	"skipped",
+	"no_human",
+	"deferred",
+	"no_captcha_on_reload",
+	"captcha_on_reload",
+	"solved",
+	"captcha_after_human",
+	"not_solved_in_time",
+	"window_closed",
+]
+
+
+class CaptchaStep(BaseModel):
+	"""What node 3 did with a site the gate called captcha. `ScanRecord.first_look` and `gate` always describe the
+	latest look; the looks that showed a captcha before it are kept here as evidence."""
+
+	outcome: CaptchaOutcome
+	# skipped: `--captcha skip`; no_human: `ask`, but headless or no terminal; deferred: written to the pending file;
+	# no_captcha_on_reload: the fresh load at the end of the batch showed none, no human needed;
+	# captcha_on_reload: it did, and the human step has not ended (yet); solved: the page after the human step has
+	# no captcha; captcha_after_human: "captcha still there after the human step"; not_solved_in_time: the wait ran
+	# out; window_closed: the person closed the browser window during the wait
+	first_gate: GateResult  # the gate's answer that sent the site here (vendor, reason)
+	captcha_looks: list[FirstLook] = []  # earlier looks that showed the captcha, oldest first
+	human_assisted: bool = False  # a person was asked to solve it; stays true when the page after it is valid
+	started_at: datetime | None = None  # when the person was asked (UTC)
+	ended_at: datetime | None = None  # when the wait ended (UTC)
+	ended_by: Literal["navigation", "done", "timeout", "window_closed"] | None = None  # what ended the wait
+	# Names of the cookies in the browser when the new first look began (the solve navigation, or `done`): set while
+	# the captcha was solved, so C1 / C2 must not count them against the site
+	cookies_from_captcha: list[str] = []
+
+
 class ScanRecord(BaseModel):
 	"""Everything known about one scan. Each pipeline node adds its own fields."""
 
@@ -140,3 +174,4 @@ class ScanRecord(BaseModel):
 	started_at: datetime
 	first_look: FirstLook | None = None
 	gate: GateResult | None = None
+	captcha: CaptchaStep | None = None  # set only when the gate said captcha (node 3)

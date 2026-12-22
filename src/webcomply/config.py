@@ -1,10 +1,13 @@
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from webcomply.gate_llm import GateAgent
+
+CaptchaMode = Literal["ask", "defer", "skip"]  # what to do with captcha sites (node 3); see `captcha_mode`
 
 
 class WebComplySettings(BaseSettings):
@@ -24,6 +27,10 @@ class WebComplySettings(BaseSettings):
 	# Gate LLM (V5), any Pydantic AI model string. The key goes in the provider's own variable (ANTHROPIC_API_KEY, ...).
 	gate_model: str = "anthropic:claude-haiku-5-5"
 	use_ai: bool = True  # false (`--no-ai`): no LLM calls; pages that pass V1–V4 are marked unsure
+	# Captcha sites (node 3): ask = at the end of the run, a human solves them; defer = list them in a pending file for
+	# a later run; skip = just record captcha. ask needs a visible browser and a terminal, otherwise it works like skip.
+	captcha_mode: CaptchaMode = "ask"
+	captcha_wait_s: float = Field(default=180.0, gt=0)  # the person's time to solve one captcha (one deadline)
 
 
 @dataclass(frozen=True)

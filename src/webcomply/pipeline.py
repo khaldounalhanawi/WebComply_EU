@@ -7,13 +7,34 @@ from urllib.parse import urlsplit
 from playwright.async_api import Browser
 
 from webcomply.active_scan import current_scan_dir
+from webcomply.browser import BrowserSession
 from webcomply.config import ScannerSetup, WebComplySettings
 from webcomply.gate import log_gate, run_gate
+from webcomply.human_captcha import (
+	CaptchaPrompter,
+	CaptchaWatcher,
+	SiteAbortedError,
+	apply_human_step,
+	apply_reload,
+	choose_captcha_mode,
+	mark_captcha_sites,
+	note_unsolved,
+	wait_after_reload,
+)
 from webcomply.loader import load_site, log_first_look
 from webcomply.records import FirstLook, ScanRecord
 from webcomply.snapshot import log_snapshot, take_snapshot
 from webcomply.urls import find_site_domain
-from webcomply.writer import save_downloads, write_page_files, write_record
+from webcomply.writer import (
+	AFTER_CAPTCHA_FILES,
+	CAPTCHA_RELOAD_FILES,
+	FIRST_LOOK_FILES,
+	PageFiles,
+	delete_scan_folder,
+	save_downloads,
+	write_page_files,
+	write_record,
+)
 
 log = logging.getLogger(__name__)
 
@@ -41,19 +62,25 @@ def create_scan_record(url: str, scans_dir: Path) -> ScanRecord:
 	)
 
 
-async def take_first_look(browser: Browser, record: ScanRecord, settings: WebComplySettings) -> FirstLook:
-	"""Node 1: load the site, take the light snapshot, write its files. Fills `record.first_look`."""
-	session, first_look = await load_site(browser, record.url, settings, record.scan_dir)
-	record.first_look = first_look
+async def take_first_look(
+	browser: Browser, record: ScanRecord, settings: WebComplySettings, files: PageFiles = FIRST_LOOK_FILES
+) -> FirstLook:
+	"""Node 1: load the site in a fresh context, take the light snapshot, write its files under `files`."""
+	session, first_look = await load_site(browser, record.url, settings, record.scan_dir, files.har_prefix)
 	try:
 		await take_snapshot(session, first_look, settings)
-		log_first_look(first_look)
-		log_snapshot(first_look)
-		write_page_files(first_look, record.scan_dir)
-		await save_downloads(session.recorder, record.scan_dir)
+		note_look(first_look, record.scan_dir, files)
+		await save_downloads(session.recorder, record.scan_dir, files.har_prefix)
 	finally:
 		await session.close()  # writes the HAR; later nodes will keep the session open and evidence.py closes it
 	return first_look
+
+
+def note_look(look: FirstLook, scan_dir: Path, files: PageFiles) -> None:
+	"""Tell the user what a look found and write its page code and screenshot under `files`."""
+	log_first_look(look)
+	log_snapshot(look)
+	write_page_files(look, scan_dir, files)
 
 
 async def scan(url: str, setup: ScannerSetup, browser: Browser) -> ScanRecord:
@@ -66,6 +93,7 @@ async def scan(url: str, setup: ScannerSetup, browser: Browser) -> ScanRecord:
 		settings = setup.settings
 		log.debug("timeout %gs, traffic wait %gs, dir %s", settings.timeout_s, settings.traffic_wait_s, record.scan_dir)
 		first_look = await take_first_look(browser, record, settings)
+		record.first_look = first_look
 		record.gate = await run_gate(first_look, setup.gate_agent)
 		log_gate(record.gate)
 		log.info("scan %s finished", record.scan_id)
@@ -75,14 +103,114 @@ async def scan(url: str, setup: ScannerSetup, browser: Browser) -> ScanRecord:
 	return record
 
 
-async def scan_batch(urls: list[str], setup: ScannerSetup, browser: Browser) -> list[ScanRecord]:
-	"""Scan clean URLs one after another, pausing `pause_s` between sites (browser conduct: slow pacing)."""
-	pause_s = setup.settings.pause_s
+async def solve_with_human(
+	session: BrowserSession, record: ScanRecord, setup: ScannerSetup, prompter: CaptchaPrompter
+) -> None:
+	"""Node 3: a person solves the captcha in this session. The page after it is a new first visit: its own first
+	look (network log from the solve navigation) and the full gate. Raises `SiteAbortedError` on `abort`."""
+	step = record.captcha
+	if step is None:
+		return
+	settings = setup.settings
+	watcher = CaptchaWatcher(session, prompter, settings, record.url)
+	look = await watcher.watch(step)
+	if look is None:
+		note_unsolved(step, settings.captcha_wait_s)
+		return
+	note_look(look, record.scan_dir, AFTER_CAPTCHA_FILES)
+	gate = await run_gate(look, setup.gate_agent)
+	log_gate(gate)
+	apply_human_step(record, look, gate)
+
+
+async def reload_captcha_site(
+	record: ScanRecord, setup: ScannerSetup, browser: Browser, prompter: CaptchaPrompter
+) -> None:
+	"""Node 3: load a captcha site again in a fresh context (its first one is long closed), give a challenge that
+	clears itself 2 s, and run the gate. No captcha this time: the scan goes on from this look. Captcha again: a
+	person solves it in this context."""
+	settings = setup.settings
+	files = CAPTCHA_RELOAD_FILES
+	session, look = await load_site(browser, record.url, settings, record.scan_dir, files.har_prefix)
+	try:
+		cleared = await wait_after_reload(session, look, record.url, settings)
+		cookie_names = []
+		if cleared is None:
+			await take_snapshot(session, look, settings)
+		else:
+			look, cookie_names = cleared
+		note_look(look, record.scan_dir, files)
+		gate = await run_gate(look, setup.gate_agent)
+		log_gate(gate)
+		apply_reload(record, look, gate, cookie_names)
+		if gate.status == "captcha":
+			await solve_with_human(session, record, setup, prompter)
+		await save_downloads(session.recorder, record.scan_dir, files.har_prefix)
+	finally:
+		await session.close()  # writes the HAR of the reload and the human step
+
+
+async def handle_captcha_site(
+	record: ScanRecord, setup: ScannerSetup, browser: Browser, prompter: CaptchaPrompter
+) -> bool:
+	"""One captcha site of the round, logged into its own scan.log. False when the person typed `abort`: then
+	nothing is kept for the site, its scan folder is deleted."""
+	aborted = False
+	token = current_scan_dir.set(record.scan_dir)
+	try:
+		log.info("captcha site %s: loading it again in a fresh context", record.url)
+		await reload_captcha_site(record, setup, browser, prompter)
+	except SiteAbortedError:
+		aborted = True
+	finally:
+		if not aborted:
+			write_record(record)
+		current_scan_dir.reset(token)
+	if aborted:
+		delete_scan_folder(record.scan_dir, setup.settings.scans_dir)
+		log.warning("%s skipped by human: nothing was saved for it", record.url)
+	return not aborted
+
+
+async def handle_captcha_sites(
+	records: list[ScanRecord], setup: ScannerSetup, browser: Browser, prompter: CaptchaPrompter | None
+) -> set[str]:
+	"""Node 3, after all other sites: by `captcha_mode`, a person solves the captchas now, or the sites are only
+	recorded (skip, deferred to the pending file, or no one to ask). Returns the IDs of the sites the person
+	aborted (nothing is kept for them)."""
+	settings = setup.settings
+	mode = await choose_captcha_mode(len(records), settings.captcha_mode, prompter)
+	if mode != "solve" or prompter is None:
+		mark_captcha_sites(records, mode, settings.scans_dir)
+		return set()
+	aborted = set()
+	for index, record in enumerate(records):
+		await pause_between_sites(settings.pause_s)
+		log.info("captcha site %d of %d", index + 1, len(records))
+		if not await handle_captcha_site(record, setup, browser, prompter):
+			aborted.add(record.scan_id)
+	return aborted
+
+
+async def pause_between_sites(pause_s: float) -> None:
+	"""Browser conduct: slow pacing between two site visits."""
+	log.info("pausing %.0fs before the next site", pause_s)
+	await asyncio.sleep(pause_s)
+
+
+async def scan_batch(
+	urls: list[str], setup: ScannerSetup, browser: Browser, prompter: CaptchaPrompter | None = None
+) -> list[ScanRecord]:
+	"""Scan clean URLs one after another, pausing `pause_s` between sites (browser conduct: slow pacing).
+	Sites the gate calls captcha are handled at the end, so the rest of the batch is not held up (node 3)."""
 	records = []
 	for index, url in enumerate(urls):
 		if index > 0:
-			log.info("pausing %.0fs before the next site", pause_s)
-			await asyncio.sleep(pause_s)
+			await pause_between_sites(setup.settings.pause_s)
 		log.info("site %d of %d", index + 1, len(urls))
 		records.append(await scan(url, setup, browser))
-	return records
+	captcha_records = [record for record in records if record.gate is not None and record.gate.status == "captcha"]
+	if not captcha_records:
+		return records
+	aborted = await handle_captcha_sites(captcha_records, setup, browser, prompter)
+	return [record for record in records if record.scan_id not in aborted]

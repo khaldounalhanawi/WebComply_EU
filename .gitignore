@@ -249,3 +249,7 @@ logs/
 # Benchmarks: downloaded datasets and raw run output (code, site lists and RESULTS.md are committed)
 benchmarks/data/
 benchmarks/results/
+
+# Local personal files (scan previewer, test URL lists)
+previewer.html
+test_batch.txt

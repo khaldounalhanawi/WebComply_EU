@@ -1,17 +1,19 @@
 import asyncio
 import logging
 import sys
+import threading
 from dataclasses import replace
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal, TextIO
 
 import typer
 from dotenv import load_dotenv
 from pydantic import ValidationError
 
 from webcomply.browser import BrowserUnavailableError, open_browser
-from webcomply.config import ScannerSetup, WebComplySettings
+from webcomply.config import CaptchaMode, ScannerSetup, WebComplySettings
 from webcomply.gate_llm import create_gate_agent, ping_gate_model
+from webcomply.human_captcha import CaptchaPrompter
 from webcomply.loader import describe_redirect
 from webcomply.logging_setup import setup_logging
 from webcomply.pipeline import scan_batch
@@ -30,16 +32,83 @@ NoAiOption = Annotated[
 	bool,
 	typer.Option("--no-ai", help="No LLM calls; pages that pass the plain gate checks are marked unsure."),
 ]
+CaptchaOption = Annotated[
+	CaptchaMode | None,
+	typer.Option(
+		"--captcha",
+		help="Captcha sites, handled after the others: ask (solve them yourself), defer (list them in a pending "
+		"file for a later run) or skip (record captcha). Default: ask.",
+	),
+]
+
+
+class TerminalPrompter:
+	"""Asks the person at the terminal about captcha sites (`CaptchaPrompter` for the CLI), with the terminal bell.
+
+	Typed lines are read by one background thread for the whole captcha round and handed over through a queue, so
+	a wait that ends another way (the page moved on) never swallows a line typed later. The thread starts after the
+	"solve now?" question, which reads the terminal itself."""
+
+	def __init__(self, stream: TextIO | None = None) -> None:
+		self.stream = stream or sys.stdin
+		self.lines: asyncio.Queue[str] | None = None
+
+	async def confirm_captcha_round(self, count: int) -> bool:
+		typer.echo("\a", nl=False, err=True)
+		sites = "1 site needs" if count == 1 else f"{count} sites need"
+		answer = await asyncio.to_thread(
+			typer.prompt,
+			f"{sites} a captcha. Solve now (yes) or list them for a later run (defer)?",
+			default="yes",
+			type=Literal["yes", "defer"],  # typer asks again on any other answer
+		)
+		return answer == "yes"
+
+	async def ask_to_solve(self, url: str, wait_s: float) -> None:
+		lines = self.start_reading()
+		while not lines.empty():
+			lines.get_nowait()  # anything typed before this question is not an answer to it
+		typer.echo("\a", nl=False, err=True)
+		typer.secho(f"Solve the captcha for {url} in the browser window ({wait_s:g} s).", fg=typer.colors.CYAN)
+		typer.echo("The scan goes on by itself once the page moves on. If it doesn't, type done + Enter.")
+		typer.echo("To skip this site and keep nothing of it, type abort + Enter. Ctrl+C stops the whole run.")
+
+	async def read_command(self) -> str:
+		lines = self.start_reading()
+		return await lines.get()
+
+	def start_reading(self) -> asyncio.Queue[str]:
+		"""The queue of typed lines; starts the reader thread on first use."""
+		if self.lines is None:
+			self.lines = asyncio.Queue()
+			loop = asyncio.get_running_loop()
+			reader = threading.Thread(target=self.read_lines, args=(loop, self.lines), daemon=True)
+			reader.start()
+		return self.lines
+
+	def read_lines(self, loop: asyncio.AbstractEventLoop, lines: asyncio.Queue[str]) -> None:
+		"""Runs in the reader thread until the input ends or the run is over."""
+		for line in self.stream:
+			try:
+				loop.call_soon_threadsafe(lines.put_nowait, line.strip().lower())
+			except RuntimeError:
+				return  # the event loop is closed: the run has ended
 
 
 def build_setup(
-	out: Path | None, timeout_s: float | None = None, headless: bool = False, no_ai: bool = False
+	out: Path | None,
+	timeout_s: float | None = None,
+	headless: bool = False,
+	no_ai: bool = False,
+	captcha: CaptchaMode | None = None,
 ) -> ScannerSetup:
 	"""Settings from env / `.env`, with the command-line options on top, and the gate's LLM agent unless AI is off.
 	Exits with a message if a value is invalid."""
 	overrides: dict[str, Any] = {}
 	if no_ai:
 		overrides["use_ai"] = False
+	if captcha is not None:
+		overrides["captcha_mode"] = captcha
 	if out is not None:
 		overrides["scans_dir"] = out
 	if timeout_s is not None:
@@ -76,11 +145,19 @@ async def probe_ai(setup: ScannerSetup) -> ScannerSetup:
 	return replace(setup, gate_agent=None)
 
 
+def find_prompter(setup: ScannerSetup) -> CaptchaPrompter | None:
+	"""Someone to ask about captcha sites: only in a visible run whose input is a terminal."""
+	if setup.settings.headless or not sys.stdin.isatty():
+		return None
+	return TerminalPrompter()
+
+
 async def scan_with_browser(urls: list[str], setup: ScannerSetup) -> list[ScanRecord]:
 	"""Check the LLM, then start one browser for the whole run and scan the sites in it."""
 	setup = await probe_ai(setup)
+	prompter = find_prompter(setup)
 	async with open_browser(setup.settings) as browser:
-		return await scan_batch(urls, setup, browser)
+		return await scan_batch(urls, setup, browser, prompter)
 
 
 def run_scans(urls: list[str], setup: ScannerSetup) -> list[ScanRecord]:
@@ -132,15 +209,19 @@ def run_scan(
 	timeout: Annotated[float | None, typer.Option("--timeout", help="Page load timeout in seconds.")] = None,
 	headless: HeadlessOption = False,
 	no_ai: NoAiOption = False,
+	captcha: CaptchaOption = None,
 ) -> None:
 	"""Scan one site."""
 	try:
 		clean = clean_url(url)
 	except ValueError as error:
 		raise typer.BadParameter(str(error), param_hint="URL") from error
-	setup = build_setup(out, timeout, headless, no_ai)
+	setup = build_setup(out, timeout, headless, no_ai, captcha)
 	records = run_scans([clean], setup)
 	show_important_notes(records)
+	if not records:
+		typer.echo("Site skipped by the user during the captcha step: nothing was saved.")
+		return
 	typer.echo(f"Scan saved to {records[0].scan_dir}")
 
 
@@ -158,6 +239,7 @@ def run_batch(
 	out: OutOption = None,
 	headless: HeadlessOption = False,
 	no_ai: NoAiOption = False,
+	captcha: CaptchaOption = None,
 ) -> None:
 	"""Scan the sites listed in a text file, one at a time, with a pause between them.
 	Example: webcomply batch urls.txt
@@ -167,7 +249,7 @@ def run_batch(
 	if not urls:
 		typer.echo(f"No valid URLs in {file}", err=True)
 		raise typer.Exit(code=1)
-	setup = build_setup(out, headless=headless, no_ai=no_ai)
+	setup = build_setup(out, headless=headless, no_ai=no_ai, captcha=captcha)
 	records = run_scans(urls, setup)
 	show_important_notes(records)
 	typer.echo(f"{len(records)} scans saved to {setup.settings.scans_dir}")

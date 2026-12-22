@@ -79,7 +79,7 @@ async def wait_for_state(page: Page, state: LoadState, timeout_s: float) -> bool
 def list_redirect_chain(session: BrowserSession) -> list[str]:
 	"""Every address the main page was sent to (server steps, then script redirects), ending with the address the
 	guard refused, if any. Built from the recorder, so it is also there when loading failed."""
-	chain = list(session.recorder.route)
+	chain = list(session.recorder.look_route)
 	blocked_url = session.guard.blocked_url
 	if blocked_url is not None and (not chain or chain[-1] != blocked_url):
 		chain.append(blocked_url)  # a refused redirect step is never requested, so the recorder can't see it
@@ -122,6 +122,27 @@ async def visit(session: BrowserSession, url: str, settings: WebComplySettings, 
 	return first_look
 
 
+async def look_again(session: BrowserSession, url: str, settings: WebComplySettings) -> FirstLook:
+	"""A new first look at the page as it is now, without opening it (node 3, after a captcha): wait for the load
+	event and a quiet network like a normal load, then note status and address. The recorder must already have
+	started the new look (`NetworkRecorder.start_look`), so the redirect chain and requests begin there."""
+	page = session.page
+	first_look = FirstLook(attempts=1)
+	first_look.load_event_fired = await wait_for_state(page, "load", settings.timeout_s)
+	first_look.t_load = datetime.now(UTC)
+	first_look.network_idle = await wait_for_state(page, "networkidle", settings.traffic_wait_s)
+	first_look.redirect_chain = list_redirect_chain(session) or [page.url]
+	if session.guard.blocked_reason is not None:
+		first_look.error = session.guard.blocked_reason
+		return first_look
+	main_document = session.recorder.main_document
+	final_site = find_site_domain(page.url)
+	first_look.status = None if main_document is None else main_document.status
+	first_look.final_url = page.url
+	first_look.redirected_to_site = final_site if final_site != find_site_domain(url) else None
+	return first_look
+
+
 def log_first_look(first_look: FirstLook) -> None:
 	"""Tell the user how loading went, and warn about what later steps and the report must know."""
 	if first_look.error is not None:
@@ -145,10 +166,10 @@ def describe_redirect(first_look: FirstLook) -> str:
 
 
 async def open_attempt(
-	browser: Browser, url: str, settings: WebComplySettings, scan_dir: Path | None, attempt: int
+	browser: Browser, url: str, settings: WebComplySettings, scan_dir: Path | None, attempt: int, har_prefix: str
 ) -> tuple[BrowserSession, FirstLook]:
-	"""One try in a fresh context; with `scan_dir`, its network recording goes to `network/attempt-N.har`."""
-	har_file = f"network/attempt-{attempt}.har"
+	"""One try in a fresh context; with `scan_dir`, its network recording goes to `network/<prefix>attempt-N.har`."""
+	har_file = f"network/{har_prefix}attempt-{attempt}.har"
 	har_path = None if scan_dir is None else scan_dir / har_file
 	session = await open_session(browser, url, settings.allow_downloads, har_path)
 	first_look = await visit(session, url, settings, attempt)
@@ -158,14 +179,15 @@ async def open_attempt(
 
 
 async def load_site(
-	browser: Browser, url: str, settings: WebComplySettings, scan_dir: Path | None = None
+	browser: Browser, url: str, settings: WebComplySettings, scan_dir: Path | None = None, har_prefix: str = ""
 ) -> tuple[BrowserSession, FirstLook]:
-	"""Open `url` in a fresh context. If it cannot be opened, try once more in a new context after a pause."""
-	session, first_look = await open_attempt(browser, url, settings, scan_dir, attempt=1)
+	"""Open `url` in a fresh context. If it cannot be opened, try once more in a new context after a pause.
+	`har_prefix` keeps the recordings of a later load of the same site apart (node 3: `captcha-`)."""
+	session, first_look = await open_attempt(browser, url, settings, scan_dir, 1, har_prefix)
 	blocked = session.guard.blocked_reason is not None
 	if first_look.error is None or first_look.error in NOT_RETRIED or blocked:
 		return session, first_look
 	log.warning("could not open the page (%s); retrying in %g s", first_look.error, settings.pause_s)
 	await session.close()
 	await asyncio.sleep(settings.pause_s)
-	return await open_attempt(browser, url, settings, scan_dir, attempt=2)
+	return await open_attempt(browser, url, settings, scan_dir, 2, har_prefix)

@@ -1,6 +1,9 @@
 import hashlib
 import logging
+import shutil
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import NamedTuple
 
 from playwright.async_api import Error as PlaywrightError
 
@@ -10,30 +13,44 @@ from webcomply.records import FirstLook, ScanRecord
 log = logging.getLogger(__name__)
 
 RECORD_FILE = "scan_record.json"
-# `.txt`: a double-click opens the page code as text instead of running the site's scripts again.
-HTML_FILE = "first_look.html.txt"
-SCREENSHOT_FILE = "screenshots/01_first_look.png"
+PENDING_CAPTCHA_FILE = "pending_captcha_{time}.txt"  # in the scans folder; one per run, so no run overwrites another
 # `.download`: a saved file is never run or opened by a double-click.
 DOWNLOAD_ENDING = ".download"
 
 
-def write_page_files(first_look: FirstLook, scan_dir: Path) -> None:
-	"""Write the first look's page code and screenshot into the scan folder and note their paths."""
+class PageFiles(NamedTuple):
+	"""Where one look at the page is written in the scan folder, so no look overwrites another."""
+
+	html: str  # `.txt`: a double-click opens the page code as text instead of running the site's scripts again
+	screenshot: str
+	har_prefix: str  # network recordings: `network/<prefix>attempt-N.har`
+
+
+FIRST_LOOK_FILES = PageFiles("first_look.html.txt", "screenshots/01_first_look.png", "")
+# Node 3: the captcha site loaded again in a fresh context, at the end of the batch.
+CAPTCHA_RELOAD_FILES = PageFiles("captcha_reload.html.txt", "screenshots/02_captcha_reload.png", "captcha-")
+# Node 3: the page after the human step, in the same context as the reload (so in the same HAR).
+AFTER_CAPTCHA_FILES = PageFiles("after_captcha.html.txt", "screenshots/03_after_captcha.png", "captcha-")
+
+
+def write_page_files(first_look: FirstLook, scan_dir: Path, files: PageFiles = FIRST_LOOK_FILES) -> None:
+	"""Write a look's page code and screenshot into the scan folder under `files` and note their paths."""
 	if first_look.html is not None:
-		(scan_dir / HTML_FILE).write_text(first_look.html, encoding="utf-8")
-		first_look.html_file = HTML_FILE
+		(scan_dir / files.html).write_text(first_look.html, encoding="utf-8")
+		first_look.html_file = files.html
 	if first_look.screenshot is not None:
-		screenshot_path = scan_dir / SCREENSHOT_FILE
+		screenshot_path = scan_dir / files.screenshot
 		screenshot_path.parent.mkdir(exist_ok=True)
 		screenshot_path.write_bytes(first_look.screenshot)
-		first_look.screenshot_file = SCREENSHOT_FILE
+		first_look.screenshot_file = files.screenshot
 
 
-async def save_downloads(recorder: NetworkRecorder, scan_dir: Path) -> None:
-	"""Save every kept download into `downloads/` with its size and SHA-256. Call before the session closes."""
+async def save_downloads(recorder: NetworkRecorder, scan_dir: Path, prefix: str = "") -> None:
+	"""Save every kept download into `downloads/` with its size and SHA-256. Call before the session closes.
+	`prefix` keeps the files of a later load of the same site apart (`PageFiles.har_prefix`)."""
 	for number, (download, entry) in enumerate(recorder.kept_downloads, start=1):
 		name = Path(entry.file_name).name or "file"  # never a path: the site chooses this name
-		relative = f"downloads/{number:02d}_{name}{DOWNLOAD_ENDING}"
+		relative = f"downloads/{prefix}{number:02d}_{name}{DOWNLOAD_ENDING}"
 		path = scan_dir / relative
 		path.parent.mkdir(exist_ok=True)
 		try:
@@ -54,3 +71,21 @@ def write_record(record: ScanRecord) -> Path:
 	path = record.scan_dir / RECORD_FILE
 	path.write_text(record.model_dump_json(indent=2), encoding="utf-8")
 	return path
+
+
+def write_pending_file(urls: list[str], scans_dir: Path) -> Path:
+	"""Write the deferred captcha sites, one URL per line, as a list that `webcomply batch` reads again."""
+	started_at = datetime.now(UTC)
+	path = scans_dir / PENDING_CAPTCHA_FILE.format(time=f"{started_at:%Y%m%dT%H%M%SZ}")
+	header = f"# Captcha sites deferred on {started_at:%Y-%m-%d %H:%M} UTC. Scan them again: webcomply batch {path}\n"
+	lines = [f"{url}\n" for url in urls]
+	scans_dir.mkdir(parents=True, exist_ok=True)
+	path.write_text(header + "".join(lines), encoding="utf-8")
+	return path
+
+
+def delete_scan_folder(scan_dir: Path, scans_dir: Path) -> None:
+	"""Delete one scan's folder (the person aborted the site). Only a folder directly inside `scans_dir` is touched."""
+	if scan_dir.resolve().parent != scans_dir.resolve():
+		raise ValueError(f"not a scan folder of this run: {scan_dir}")
+	shutil.rmtree(scan_dir)

@@ -123,7 +123,7 @@ async def collect_network(session: BrowserSession, first_look: FirstLook, site: 
 	"""Cookies and requests read at the same moment, plus popup and download attempts, marked against `site`."""
 	cookies = await session.context.cookies()
 	first_look.t_snapshot = datetime.now(UTC)
-	first_look.requests = mark_requests(session.recorder.requests, site)
+	first_look.requests = mark_requests(session.recorder.look_requests, site)
 	first_look.cookies = list_cookies(cookies, site)
 	first_look.downloads = list(session.recorder.downloads)
 	first_look.popups = list(session.popups.popups)
