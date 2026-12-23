@@ -66,6 +66,14 @@ async def test_download_name_from_the_site_cannot_leave_the_folder(tmp_path: Pat
 	await save_downloads(recorder, tmp_path)
 	assert entry.file == "downloads/01_evil.exe.download"
 	assert (tmp_path / "downloads" / "01_evil.exe.download").read_bytes() == b"MZ"
+
+
+async def test_download_name_keeps_only_safe_characters(tmp_path: Path) -> None:
+	recorder = NetworkRecorder(allow_downloads=True)
+	entry = DownloadEntry(file_name="my file\nb\\x.pdf", url="https://x.example/f", time=datetime.now(UTC), kept=True)
+	recorder.kept_downloads.append((FakeDownload(b"%PDF"), entry))  # ty: ignore[invalid-argument-type]
+	await save_downloads(recorder, tmp_path)
+	assert entry.file == "downloads/01_my_file_b_x.pdf.download"  # a newline or backslash would break SHA256SUMS
 	assert not (tmp_path.parent / "evil.exe").exists()
 
 

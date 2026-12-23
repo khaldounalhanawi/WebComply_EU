@@ -1,4 +1,5 @@
 import io
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -27,8 +28,9 @@ def test_scan_writes_folder_with_log(tmp_path: Path, site_url: str, monkeypatch:
 	monkeypatch.setenv("WEBCOMPLY_TRAFFIC_WAIT_S", "0")
 	result = runner.invoke(app, ["scan", f"{site_url}/ok.html", "--out", str(tmp_path), "--headless"])
 	assert result.exit_code == 0
-	scan_dirs = list(tmp_path.iterdir())
+	scan_dirs = [path for path in tmp_path.iterdir() if path.name != "runs"]
 	assert len(scan_dirs) == 1
+	assert len(list((tmp_path / "runs").glob("*.json"))) == 1  # a single scan is a run too
 	scan_log = (scan_dirs[0] / "scan.log").read_text(encoding="utf-8")
 	assert f"started: {site_url}/ok.html" in scan_log
 	assert "loaded: HTTP 200" in scan_log
@@ -36,7 +38,9 @@ def test_scan_writes_folder_with_log(tmp_path: Path, site_url: str, monkeypatch:
 
 def test_scan_rejects_bad_url(tmp_path: Path) -> None:
 	result = runner.invoke(app, ["scan", "ftp://example.com", "--out", str(tmp_path)])
-	assert result.exit_code == 2
+	assert result.exit_code == 1
+	assert "Not scanned: only http and https are supported" in result.output
+	assert "Usage:" not in result.output  # a calm message, not a command-line error
 	assert list(tmp_path.iterdir()) == []
 
 
@@ -50,7 +54,12 @@ def test_batch_skips_invalid_lines(tmp_path: Path, site_url: str, monkeypatch: p
 	out = tmp_path / "scans"
 	result = runner.invoke(app, ["batch", str(url_file), "--out", str(out)])
 	assert result.exit_code == 0
-	assert len(list(out.iterdir())) == 2
+	scan_dirs = [path for path in out.iterdir() if path.name != "runs"]
+	assert len(scan_dirs) == 2
+	assert "REJECTED (not scanned): only http and https are supported" in result.output  # repeated at the end
+	index_file = next((out / "runs").glob("*.json"))
+	run = json.loads(index_file.read_text(encoding="utf-8"))
+	assert [line["text"] for line in run["rejected"]] == ["ftp://bad.example"]
 
 
 def test_batch_with_no_valid_urls_fails(tmp_path: Path) -> None:

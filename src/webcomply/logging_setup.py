@@ -2,7 +2,7 @@ import logging
 
 from rich.logging import RichHandler
 
-from webcomply.active_scan import current_scan_dir
+from webcomply.active_scan import LOG_FILE, current_scan_dir
 
 
 class ScanLogHandler(logging.Handler):
@@ -13,7 +13,7 @@ class ScanLogHandler(logging.Handler):
 		if scan_dir is None:
 			return
 		try:
-			with (scan_dir / "scan.log").open("a", encoding="utf-8") as log_file:
+			with (scan_dir / LOG_FILE).open("a", encoding="utf-8") as log_file:
 				log_file.write(self.format(record) + "\n")
 		except Exception:
 			self.handleError(record)

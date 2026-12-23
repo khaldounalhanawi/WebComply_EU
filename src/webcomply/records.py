@@ -176,3 +176,41 @@ class ScanRecord(BaseModel):
 	first_look: FirstLook | None = None
 	gate: GateResult | None = None
 	captcha: CaptchaStep | None = None  # set only when the gate said captcha (node 3)
+
+
+# The verdict on a scan (node 4, later node 15). Not a fact: it lives in `result.json`, outside the seal.
+ScanStatus = Literal["complete", "partial", "INCONCLUSIVE", "pending"]
+RuleState = Literal["PASS", "FAIL", "WARN", "N/A", "INCONCLUSIVE"]
+# Why a scan never saw the real site (INCONCLUSIVE), or why it is not judged yet (pending: `captcha_deferred`).
+ReasonCode = Literal[
+	"not_loaded",
+	"http_error",
+	"bot_wall",
+	"error_page",
+	"captcha_skipped",
+	"captcha_unsolved",
+	"captcha_window_closed",
+	"captcha_after_human",
+	"vision_error_page",
+	"captcha_deferred",
+]
+
+
+class ScanResult(BaseModel):
+	"""The verdict on one scan, written to `result.json` next to the sealed files. It can be judged again (e.g. after
+	a `rules.yaml` change) without touching the evidence, and cites the seal hash of the facts it is based on."""
+
+	scan_id: str
+	url: str
+	status: ScanStatus
+	reason_code: ReasonCode | None = None  # None: the scan saw the real site
+	reason: str  # readable, e.g. "V2: Akamai 'Access Denied' page"
+	rules: dict[str, RuleState] = {}  # rule ID -> state; empty while the scan is pending
+	decided_at: datetime  # UTC
+	seal_hash: str | None = None  # SHA-256 of `SHA256SUMS`, set once node 13 has sealed the folder
+	# Pointers to the evidence behind the verdict, all in `scan_record.json` or the scan folder
+	screenshot_file: str | None = None  # the latest look's screenshot
+	gate_rule: str | None = None  # e.g. `V2`
+	vendor: str | None = None  # bot protection, when known
+	llm_label: str | None = None  # V5's label, when it decided
+	captcha_outcome: CaptchaOutcome | None = None  # what node 3 did, for a captcha site

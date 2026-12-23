@@ -1,5 +1,6 @@
 import hashlib
 import logging
+import re
 import shutil
 from datetime import UTC, datetime
 from pathlib import Path
@@ -8,14 +9,18 @@ from typing import NamedTuple
 from playwright.async_api import Error as PlaywrightError
 
 from webcomply.network_recorder import NetworkRecorder
-from webcomply.records import FirstLook, ScanRecord
+from webcomply.records import FirstLook, ScanRecord, ScanResult
 
 log = logging.getLogger(__name__)
 
 RECORD_FILE = "scan_record.json"
+RESULT_FILE = "result.json"  # the verdict: next to the sealed files, not sealed itself
 PENDING_CAPTCHA_FILE = "pending_captcha_{time}.txt"  # in the scans folder; one per run, so no run overwrites another
 # `.download`: a saved file is never run or opened by a double-click.
 DOWNLOAD_ENDING = ".download"
+# A download's name comes from the site: anything but these characters becomes `_`, so the name can't break a
+# `SHA256SUMS` line (newline, backslash) or play tricks in a file browser.
+UNSAFE_NAME_CHARS = re.compile(r"[^A-Za-z0-9._-]")
 
 
 class PageFiles(NamedTuple):
@@ -49,7 +54,8 @@ async def save_downloads(recorder: NetworkRecorder, scan_dir: Path, prefix: str 
 	"""Save every kept download into `downloads/` with its size and SHA-256. Call before the session closes.
 	`prefix` keeps the files of a later load of the same site apart (`PageFiles.har_prefix`)."""
 	for number, (download, entry) in enumerate(recorder.kept_downloads, start=1):
-		name = Path(entry.file_name).name or "file"  # never a path: the site chooses this name
+		base_name = Path(entry.file_name).name or "file"  # never a path: the site chooses this name
+		name = UNSAFE_NAME_CHARS.sub("_", base_name)
 		relative = f"downloads/{prefix}{number:02d}_{name}{DOWNLOAD_ENDING}"
 		path = scan_dir / relative
 		path.parent.mkdir(exist_ok=True)
@@ -70,6 +76,13 @@ def write_record(record: ScanRecord) -> Path:
 	"""Write the whole record as `scan_record.json`, for every scan, also one whose page could not be opened."""
 	path = record.scan_dir / RECORD_FILE
 	path.write_text(record.model_dump_json(indent=2), encoding="utf-8")
+	return path
+
+
+def write_result(result: ScanResult, scan_dir: Path) -> Path:
+	"""Write the verdict as `result.json`. It can be written again (judged anew) without touching the evidence."""
+	path = scan_dir / RESULT_FILE
+	path.write_text(result.model_dump_json(indent=2), encoding="utf-8")
 	return path
 
 

@@ -18,6 +18,7 @@ from webcomply.loader import describe_redirect
 from webcomply.logging_setup import setup_logging
 from webcomply.pipeline import scan_batch
 from webcomply.records import ScanRecord
+from webcomply.run_index import RejectedLine
 from webcomply.urls import clean_url, read_url_file
 
 log = logging.getLogger(__name__)
@@ -152,32 +153,42 @@ def find_prompter(setup: ScannerSetup) -> CaptchaPrompter | None:
 	return TerminalPrompter()
 
 
-async def scan_with_browser(urls: list[str], setup: ScannerSetup) -> list[ScanRecord]:
+async def scan_with_browser(urls: list[str], setup: ScannerSetup, rejected: list[RejectedLine]) -> list[ScanRecord]:
 	"""Check the LLM, then start one browser for the whole run and scan the sites in it."""
 	setup = await probe_ai(setup)
 	prompter = find_prompter(setup)
 	async with open_browser(setup.settings) as browser:
-		return await scan_batch(urls, setup, browser, prompter)
+		return await scan_batch(urls, setup, browser, prompter, rejected)
 
 
-def run_scans(urls: list[str], setup: ScannerSetup) -> list[ScanRecord]:
-	"""Run the scans; if the browser can't start or was closed, say why and exit instead of showing a traceback."""
+def run_scans(urls: list[str], setup: ScannerSetup, rejected: list[RejectedLine] | None = None) -> list[ScanRecord]:
+	"""Run the scans; if the browser can't start or was closed, say why and exit instead of showing a traceback.
+	`rejected`: lines of the URL file that were not scanned, for the run index."""
 	try:
-		return asyncio.run(scan_with_browser(urls, setup))
+		return asyncio.run(scan_with_browser(urls, setup, rejected or []))
 	except BrowserUnavailableError as error:
 		typer.echo(f"Error: {error}", err=True)
 		raise typer.Exit(code=1) from error
 
 
-def clean_url_list(raw_urls: list[str]) -> list[str]:
-	"""Clean every URL of a batch, logging and skipping the ones that are not valid."""
+def clean_url_list(raw_urls: list[str]) -> tuple[list[str], list[RejectedLine]]:
+	"""Clean every URL of a batch. Lines that are not valid are not scanned: each gets a warning now, and is
+	returned as rejected so the end of the run and the run index list it again."""
 	urls = []
+	rejected = []
 	for raw in raw_urls:
 		try:
 			urls.append(clean_url(raw))
 		except ValueError as error:
-			log.warning("skipping invalid URL (%s)", error)
-	return urls
+			log.warning("rejected, not scanned: %s", error)
+			rejected.append(RejectedLine(text=raw, reason=str(error)))
+	return urls, rejected
+
+
+def show_rejected(rejected: list[RejectedLine]) -> None:
+	"""Repeat at the end of the run the lines of the URL file that were not scanned, so they aren't lost above."""
+	for line in rejected:
+		typer.secho(f"REJECTED (not scanned): {line.reason}", fg=typer.colors.YELLOW, bold=True)
 
 
 def show_important_notes(records: list[ScanRecord]) -> None:
@@ -215,7 +226,9 @@ def run_scan(
 	try:
 		clean = clean_url(url)
 	except ValueError as error:
-		raise typer.BadParameter(str(error), param_hint="URL") from error
+		typer.secho(f"Not scanned: {error}.", fg=typer.colors.YELLOW)
+		typer.echo("Give a web address such as example.com or https://example.com/page. Nothing was saved.")
+		raise typer.Exit(code=1) from error
 	setup = build_setup(out, timeout, headless, no_ai, captcha)
 	records = run_scans([clean], setup)
 	show_important_notes(records)
@@ -245,11 +258,12 @@ def run_batch(
 	Example: webcomply batch urls.txt
 	"""
 	raw_urls = read_url_file(file)
-	urls = clean_url_list(raw_urls)
+	urls, rejected = clean_url_list(raw_urls)
 	if not urls:
-		typer.echo(f"No valid URLs in {file}", err=True)
+		typer.echo(f"No valid URLs in {file}: nothing was scanned.", err=True)
 		raise typer.Exit(code=1)
 	setup = build_setup(out, headless=headless, no_ai=no_ai, captcha=captcha)
-	records = run_scans(urls, setup)
+	records = run_scans(urls, setup, rejected)
 	show_important_notes(records)
+	show_rejected(rejected)
 	typer.echo(f"{len(records)} scans saved to {setup.settings.scans_dir}")

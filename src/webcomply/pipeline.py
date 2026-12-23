@@ -9,6 +9,7 @@ from playwright.async_api import Browser
 from webcomply.active_scan import current_scan_dir
 from webcomply.browser import BrowserSession
 from webcomply.config import ScannerSetup, WebComplySettings
+from webcomply.evidence import seal_scan_folder
 from webcomply.gate import log_gate, run_gate
 from webcomply.human_captcha import (
 	CaptchaPrompter,
@@ -21,8 +22,10 @@ from webcomply.human_captcha import (
 	note_unsolved,
 	wait_after_reload,
 )
+from webcomply.inconclusive import build_inconclusive
 from webcomply.loader import load_site, log_first_look
 from webcomply.records import FirstLook, ScanRecord
+from webcomply.run_index import RejectedLine, RunIndex, add_aborted_site, add_site, end_run, start_run
 from webcomply.snapshot import log_snapshot, take_snapshot
 from webcomply.urls import find_site_domain
 from webcomply.writer import (
@@ -34,6 +37,7 @@ from webcomply.writer import (
 	save_downloads,
 	write_page_files,
 	write_record,
+	write_result,
 )
 
 log = logging.getLogger(__name__)
@@ -83,9 +87,31 @@ def note_look(look: FirstLook, scan_dir: Path, files: PageFiles) -> None:
 	write_page_files(look, scan_dir, files)
 
 
-async def scan(url: str, setup: ScannerSetup, browser: Browser) -> ScanRecord:
+def finish_site(
+	record: ScanRecord, settings: WebComplySettings, browser_version: str, run: RunIndex | None = None
+) -> None:
+	"""The end of one site, once nothing more is added to its record: seal the folder (node 13), write the verdict
+	as `result.json` with the seal hash, and add the site to the run's index. For now only INCONCLUSIVE and pending
+	sites get a verdict (node 4)."""
+	token = current_scan_dir.set(record.scan_dir)
+	try:
+		seal_hash = seal_scan_folder(record, settings, browser_version)
+		log.info("scan folder sealed: %s", seal_hash)
+		result = build_inconclusive(record)
+		if result is not None:
+			result.seal_hash = seal_hash
+			write_result(result, record.scan_dir)
+			log.warning("result: %s, %s (%s)", result.status, result.reason_code, result.reason)
+	finally:
+		current_scan_dir.reset(token)
+	if run is not None:
+		add_site(run, record, seal_hash, result)
+
+
+async def scan(url: str, setup: ScannerSetup, browser: Browser, run: RunIndex | None = None) -> ScanRecord:
 	"""Scan one site, given as a clean URL (see `urls.clean_url`), in its own context of the shared `browser`.
-	`scan_record.json` is written at the end, whatever happened."""
+	`scan_record.json` is written at the end, whatever happened. A captcha site is not finished here: the captcha
+	round at the end of the batch (`handle_captcha_sites`) finishes it. A finished site is added to `run`, if given."""
 	record = create_scan_record(url, setup.settings.scans_dir)
 	token = current_scan_dir.set(record.scan_dir)
 	try:
@@ -100,6 +126,8 @@ async def scan(url: str, setup: ScannerSetup, browser: Browser) -> ScanRecord:
 	finally:
 		write_record(record)
 		current_scan_dir.reset(token)
+	if record.gate is not None and record.gate.status != "captcha":
+		finish_site(record, setup.settings, browser.version, run)
 	return record
 
 
@@ -151,7 +179,7 @@ async def reload_captcha_site(
 
 
 async def handle_captcha_site(
-	record: ScanRecord, setup: ScannerSetup, browser: Browser, prompter: CaptchaPrompter
+	record: ScanRecord, setup: ScannerSetup, browser: Browser, prompter: CaptchaPrompter, run: RunIndex
 ) -> bool:
 	"""One captcha site of the round, logged into its own scan.log. False when the person typed `abort`: then
 	nothing is kept for the site, its scan folder is deleted."""
@@ -169,11 +197,18 @@ async def handle_captcha_site(
 	if aborted:
 		delete_scan_folder(record.scan_dir, setup.settings.scans_dir)
 		log.warning("%s skipped by human: nothing was saved for it", record.url)
-	return not aborted
+		add_aborted_site(run, record)
+		return False
+	finish_site(record, setup.settings, browser.version, run)
+	return True
 
 
 async def handle_captcha_sites(
-	records: list[ScanRecord], setup: ScannerSetup, browser: Browser, prompter: CaptchaPrompter | None
+	records: list[ScanRecord],
+	setup: ScannerSetup,
+	browser: Browser,
+	prompter: CaptchaPrompter | None,
+	run: RunIndex,
 ) -> set[str]:
 	"""Node 3, after all other sites: by `captcha_mode`, a person solves the captchas now, or the sites are only
 	recorded (skip, deferred to the pending file, or no one to ask). Returns the IDs of the sites the person
@@ -182,12 +217,14 @@ async def handle_captcha_sites(
 	mode = await choose_captcha_mode(len(records), settings.captcha_mode, prompter)
 	if mode != "solve" or prompter is None:
 		mark_captcha_sites(records, mode, settings.scans_dir)
+		for record in records:
+			finish_site(record, settings, browser.version, run)
 		return set()
 	aborted = set()
 	for index, record in enumerate(records):
 		await pause_between_sites(settings.pause_s)
 		log.info("captcha site %d of %d", index + 1, len(records))
-		if not await handle_captcha_site(record, setup, browser, prompter):
+		if not await handle_captcha_site(record, setup, browser, prompter, run):
 			aborted.add(record.scan_id)
 	return aborted
 
@@ -199,18 +236,27 @@ async def pause_between_sites(pause_s: float) -> None:
 
 
 async def scan_batch(
-	urls: list[str], setup: ScannerSetup, browser: Browser, prompter: CaptchaPrompter | None = None
+	urls: list[str],
+	setup: ScannerSetup,
+	browser: Browser,
+	prompter: CaptchaPrompter | None = None,
+	rejected: list[RejectedLine] | None = None,
 ) -> list[ScanRecord]:
 	"""Scan clean URLs one after another, pausing `pause_s` between sites (browser conduct: slow pacing).
-	Sites the gate calls captcha are handled at the end, so the rest of the batch is not held up (node 3)."""
+	Sites the gate calls captcha are handled at the end, so the rest of the batch is not held up (node 3).
+	Each finished site goes into the run's index, `scans/runs/<run_id>.json`, with the `rejected` lines of the URL
+	file."""
+	run = start_run(setup.settings, rejected or [])
+	log.info("run %s: index at %s", run.run_id, run.path)
 	records = []
 	for index, url in enumerate(urls):
 		if index > 0:
 			await pause_between_sites(setup.settings.pause_s)
 		log.info("site %d of %d", index + 1, len(urls))
-		records.append(await scan(url, setup, browser))
+		records.append(await scan(url, setup, browser, run))
 	captcha_records = [record for record in records if record.gate is not None and record.gate.status == "captcha"]
-	if not captcha_records:
-		return records
-	aborted = await handle_captcha_sites(captcha_records, setup, browser, prompter)
+	aborted = set()
+	if captcha_records:
+		aborted = await handle_captcha_sites(captcha_records, setup, browser, prompter, run)
+	end_run(run)
 	return [record for record in records if record.scan_id not in aborted]

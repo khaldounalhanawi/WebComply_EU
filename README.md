@@ -53,20 +53,34 @@ example.com
 https://shop.example.de/
 ```
 
-Sites are scanned one at a time, with a pause between them (10 s by default). Invalid lines are skipped with a warning; the batch stops with an error only if no valid line is left.
+Sites are scanned one at a time, with a pause between them (10 s by default). A line that isn't a valid address is not scanned: it gets a warning at the start, is listed again at the end of the run as `REJECTED (not scanned): …`, and is recorded in the run index under `rejected`. If no valid line is left, nothing is scanned.
 
 **Output.** Each scan gets its own folder, named after the time (UTC) and the host, e.g. `scans/20261217T141138Z_example.com/` (a second scan of the same site within one second gets `-2`). It holds:
 
 | File | What it is |
 |---|---|
 | `scan_record.json` | everything the scan found, written for every scan, also when the page couldn't be opened |
+| `result.json` | the verdict, for now only when the scan never saw the real site: `status` `INCONCLUSIVE` (every rule INCONCLUSIVE) with a `reason_code` such as `bot_wall`, `http_error` or `captcha_unsolved`, or `pending` for a captcha site deferred to a later run. It cites the `seal_hash` |
+| `manifest.json` | the scan conditions: software versions (WebComply, Python, Playwright, Chromium), language, time zone, window size, settings (never keys), gate result, LLM model and prompt hash, human steps |
+| `SHA256SUMS` | the seal: the SHA-256 of every file the scan recorded, `manifest.json` included. Not covered: `scan.log` (still written to afterwards) and `result.json` (a verdict can be made again; it cites the seal instead) |
 | `scan.log` | step-by-step log of that scan |
 | `first_look.html.txt` | the page code as loaded; `.txt` so a double-click never runs the site's scripts again |
 | `screenshots/01_first_look.png` | what the visible window showed |
 | `network/attempt-1.har` | the full network recording (open it in your browser's dev tools); response bodies lie next to it. A retry gets `attempt-2.har` |
-| `downloads/` | only with `WEBCOMPLY_ALLOW_DOWNLOADS=true`: kept files, renamed to `….download` so they never run by a double-click; size and SHA-256 are in the record |
+| `downloads/` | only with `WEBCOMPLY_ALLOW_DOWNLOADS=true`: kept files, renamed to `….download` so they never run by a double-click, with any character other than letters, digits, `.`, `_` and `-` in the site's file name turned into `_`; size and SHA-256 are in the record |
 
 At the end of a run, every site that couldn't be opened is listed as `NOT LOADED (scan id): reason`.
+
+**Run index.** Every `scan` and `batch` run also writes `scans/runs/<run_id>.json` (named after its UTC start time): the settings used (never keys), start and end time, and one line per site with its `scan_id`, URL, `status` (`INCONCLUSIVE`, `pending`, `aborted` for a site you skipped with `abort`, or empty while there is no verdict yet), `reason_code`, `seal_hash` and folder. Lines of a batch file that were not scanned are listed under `rejected`, with the reason. It is rewritten after each site, so it shows how far a run got; an empty `ended_at` means the run stopped early. It only points to the scan folders and copies none of their evidence.
+
+**Checking a scan.** Every scan folder is sealed when its scan ends, also when the site was blocked or the captcha was deferred. The **seal hash** in `result.json` is the SHA-256 of `SHA256SUMS`. Anyone can check that nothing has changed since, with the standard tools and no WebComply code. Inside the scan folder:
+
+```bash
+shasum -a 256 SHA256SUMS       # must print the seal hash cited in result.json
+shasum -a 256 -c SHA256SUMS    # re-hashes every sealed file: each line must say OK
+```
+
+On Linux, use `sha256sum SHA256SUMS` and `sha256sum -c SHA256SUMS`. To send a scan to someone, compress the folder with any tool; the check works the same after unpacking.
 
 ## Dealing with shady websites
 
@@ -98,7 +112,7 @@ Every URL is checked and cleaned before anything else happens:
 - `https://` is added when no scheme is given: `example.com` → `https://example.com/`.
 - Scheme and host are lowercased, surrounding spaces and the `#…` part are removed. Path and query are kept as typed.
 
-A URL is rejected, with a message saying why, when it:
+A URL is rejected, with a message saying why, when it does any of the following. A single `scan` of such an address just says why and that nothing was saved (exit code 1); in a batch the line is skipped (see above).
 
 | Rule | Rejected examples |
 |---|---|

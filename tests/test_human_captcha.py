@@ -214,6 +214,11 @@ async def test_unsolved_captcha_ends_after_the_deadline(
 	saved = json.loads((record.scan_dir / "scan_record.json").read_text(encoding="utf-8"))
 	assert saved["captcha"]["captcha_looks"][0]["screenshot_file"] == "screenshots/01_first_look.png"
 	assert saved["first_look"]["screenshot_file"] == "screenshots/02_captcha_reload.png"
+	result = json.loads((record.scan_dir / "result.json").read_text(encoding="utf-8"))
+	assert result["status"] == "INCONCLUSIVE"
+	assert result["reason_code"] == "captcha_unsolved"
+	sums = (record.scan_dir / "SHA256SUMS").read_text(encoding="utf-8")
+	assert "screenshots/02_captcha_reload.png" in sums  # sealed after the captcha round, not before
 
 
 @pytest.mark.browser
@@ -228,6 +233,34 @@ async def test_deferred_captcha_site_is_not_loaded_again(
 	assert not (record.scan_dir / "screenshots/02_captcha_reload.png").exists()
 	pending = list(settings.scans_dir.glob("pending_captcha_*.txt"))
 	assert read_url_file(pending[0]) == [url]
+	result = json.loads((record.scan_dir / "result.json").read_text(encoding="utf-8"))
+	assert result["status"] == "pending"
+	assert result["reason_code"] == "captcha_deferred"
+	assert result["seal_hash"] is not None  # pending sites are sealed too
+	index_file = next((settings.scans_dir / "runs").glob("*.json"))
+	sites = json.loads(index_file.read_text(encoding="utf-8"))["sites"]
+	assert sites == [
+		{
+			"scan_id": record.scan_id,
+			"url": url,
+			"status": "pending",
+			"reason_code": "captcha_deferred",
+			"seal_hash": result["seal_hash"],
+			"folder": record.scan_dir.name,
+		}
+	]
+
+
+@pytest.mark.browser
+async def test_skipped_captcha_site_is_inconclusive(
+	browser: Browser, site_url: str, settings: WebComplySettings
+) -> None:
+	settings.captcha_mode = "skip"
+	records = await scan_batch([f"{site_url}/challenge"], ScannerSetup(settings=settings), browser, FakePrompter())
+	result = json.loads((records[0].scan_dir / "result.json").read_text(encoding="utf-8"))
+	assert result["status"] == "INCONCLUSIVE"
+	assert result["reason_code"] == "captcha_skipped"
+	assert result["captcha_outcome"] == "skipped"
 
 
 @pytest.mark.browser
@@ -360,8 +393,13 @@ async def test_abort_keeps_nothing_of_the_site(browser: Browser, site_url: str, 
 	urls = [f"{site_url}/challenge", f"{site_url}/ok.html"]
 	records = await scan_batch(urls, ScannerSetup(settings=settings), browser, FakePrompter(commands=["abort"]))
 	assert [record.url for record in records] == [f"{site_url}/ok.html"]
-	folders = [path for path in settings.scans_dir.iterdir() if path.is_dir()]
+	folders = [path for path in settings.scans_dir.iterdir() if path.is_dir() and path.name != "runs"]
 	assert folders == [records[0].scan_dir]  # the aborted site's folder is gone
+	index_file = next((settings.scans_dir / "runs").glob("*.json"))
+	sites = json.loads(index_file.read_text(encoding="utf-8"))["sites"]
+	assert [site["status"] for site in sites] == [None, "aborted"]  # ok.html first: captcha sites finish last
+	assert sites[1]["folder"] is None
+	assert sites[1]["seal_hash"] is None
 
 
 @pytest.mark.browser

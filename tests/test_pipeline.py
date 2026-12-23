@@ -1,10 +1,13 @@
+import hashlib
+import json
 from pathlib import Path
 
 import pytest
 from playwright.async_api import Browser
 
 from webcomply.config import ScannerSetup, WebComplySettings
-from webcomply.pipeline import create_scan_record, scan, scan_batch
+from webcomply.pipeline import create_scan_record, finish_site, scan, scan_batch
+from webcomply.records import FirstLook, GateResult
 
 
 def test_create_scan_record(tmp_path: Path) -> None:
@@ -23,6 +26,42 @@ def test_create_scan_record_same_second_gets_new_folder(tmp_path: Path) -> None:
 	assert second.scan_dir.is_dir()
 
 
+def test_finish_site_writes_the_verdict(tmp_path: Path) -> None:
+	record = create_scan_record("https://example.com/", tmp_path)
+	record.first_look = FirstLook(attempts=1, status=503)
+	record.gate = GateResult(status="blocked", rule="V1", reason="V1: HTTP 503")
+	finish_site(record, WebComplySettings(), "test-browser")
+	saved = json.loads((record.scan_dir / "result.json").read_text(encoding="utf-8"))
+	assert saved["status"] == "INCONCLUSIVE"
+	assert saved["reason_code"] == "http_error"
+	sums = (record.scan_dir / "SHA256SUMS").read_bytes()
+	assert saved["seal_hash"] == hashlib.sha256(sums).hexdigest()
+
+
+def test_finish_site_writes_nothing_for_a_valid_site(tmp_path: Path) -> None:
+	record = create_scan_record("https://example.com/", tmp_path)
+	record.gate = GateResult(status="valid", reason="no sign of a block, captcha or error page")
+	finish_site(record, WebComplySettings(), "test-browser")
+	assert not (record.scan_dir / "result.json").exists()
+	assert (record.scan_dir / "SHA256SUMS").exists()  # every finished site is sealed, valid ones too
+
+
+@pytest.mark.browser
+async def test_blocked_site_gets_an_inconclusive_result(
+	browser: Browser, site_url: str, settings: WebComplySettings
+) -> None:
+	record = await scan(f"{site_url}/missing.html", ScannerSetup(settings=settings), browser)
+	saved = json.loads((record.scan_dir / "result.json").read_text(encoding="utf-8"))
+	assert saved["status"] == "INCONCLUSIVE"
+	assert saved["reason_code"] == "http_error"
+	assert saved["screenshot_file"] == "screenshots/01_first_look.png"
+	sums = (record.scan_dir / "SHA256SUMS").read_text(encoding="utf-8")
+	assert "network/attempt-1.har" in sums  # the HAR is written before the seal
+	for line in sums.splitlines():  # nothing was written to a sealed file after the seal
+		digest, relative = line.split("  ", 1)
+		assert hashlib.sha256((record.scan_dir / relative).read_bytes()).hexdigest() == digest
+
+
 @pytest.mark.browser
 async def test_scan_records_first_look(browser: Browser, site_url: str, settings: WebComplySettings) -> None:
 	record = await scan(f"{site_url}/ok.html", ScannerSetup(settings=settings), browser)
@@ -30,6 +69,7 @@ async def test_scan_records_first_look(browser: Browser, site_url: str, settings
 	assert record.scan_dir.parent == settings.scans_dir
 	assert record.first_look is not None
 	assert record.first_look.status == 200
+	assert not (record.scan_dir / "result.json").exists()  # saw the real site: no verdict from node 4
 
 
 @pytest.mark.browser
@@ -50,3 +90,12 @@ async def test_scan_batch_scans_each_url_in_one_browser(
 	records = await scan_batch(urls, ScannerSetup(settings=settings), browser)
 	statuses = [record.first_look.status for record in records if record.first_look]
 	assert statuses == [200, 404]
+	index_files = list((settings.scans_dir / "runs").glob("*.json"))
+	assert len(index_files) == 1
+	run = json.loads(index_files[0].read_text(encoding="utf-8"))
+	assert run["ended_at"] is not None
+	assert [site["status"] for site in run["sites"]] == [None, "INCONCLUSIVE"]  # ok.html has no verdict yet
+	assert [site["folder"] for site in run["sites"]] == [record.scan_dir.name for record in records]
+	blocked_result = json.loads((records[1].scan_dir / "result.json").read_text(encoding="utf-8"))
+	assert run["sites"][1]["seal_hash"] == blocked_result["seal_hash"]
+	assert run["sites"][1]["reason_code"] == "http_error"

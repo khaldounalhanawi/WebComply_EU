@@ -1,0 +1,70 @@
+from datetime import UTC, datetime
+
+from webcomply.records import CaptchaOutcome, GateResult, ReasonCode, RuleState, ScanRecord, ScanResult
+
+# The C- and I-rules of rules.md. Node 15 will read them from `rules.yaml` instead.
+RULE_IDS = ("C1", "C2", "C3a", "C3b", "C3c", "C4", "C5", "C6", "C7a", "C7b", "C8", "I1")
+
+# How a captcha site that was never solved ends: reason code and readable reason.
+CAPTCHA_ENDINGS: dict[CaptchaOutcome, tuple[ReasonCode, str]] = {
+	"skipped": ("captcha_skipped", "captcha not solved: skipped (--captcha skip)"),
+	"no_human": ("captcha_skipped", "captcha not solved: no one to solve it (headless or no terminal)"),
+	"not_solved_in_time": ("captcha_unsolved", "captcha not solved in time"),
+	"window_closed": ("captcha_window_closed", "browser window closed during the captcha wait"),
+	"captcha_after_human": ("captcha_after_human", "captcha still there after the human step"),
+	"deferred": ("captcha_deferred", "captcha site deferred to a later run"),
+}
+
+
+def find_gate_reason(gate: GateResult) -> ReasonCode | None:
+	"""The reason code of a gate that blocked the page; None when the gate did not block it."""
+	if gate.status != "blocked":
+		return None
+	if gate.rule is None:
+		return "not_loaded"
+	if gate.rule == "V1":
+		return "http_error"
+	if gate.rule == "V2":
+		return "bot_wall"
+	if gate.rule == "V5" and gate.llm is not None and gate.llm.label == "blocked":
+		return "bot_wall"
+	return "error_page"  # V3 error phrase, V5 `error`
+
+
+def find_reason(record: ScanRecord, gate: GateResult) -> tuple[ReasonCode | None, str]:
+	"""Why the scan never saw the real site: reason code and readable reason. The code is None when it did see it,
+	or its captcha step has not ended yet."""
+	step = record.captcha
+	if step is not None and step.outcome in CAPTCHA_ENDINGS:
+		reason_code, text = CAPTCHA_ENDINGS[step.outcome]
+		return reason_code, f"{text} ({gate.reason})"
+	return find_gate_reason(gate), gate.reason
+
+
+def build_inconclusive(record: ScanRecord) -> ScanResult | None:
+	"""Node 4: the verdict on a scan that never saw the real site (INCONCLUSIVE, every rule INCONCLUSIVE), or on a
+	deferred captcha site (pending). None when the scan saw the real site, or its captcha step has not ended yet."""
+	gate = record.gate
+	if gate is None:
+		return None
+	reason_code, reason = find_reason(record, gate)
+	if reason_code is None:
+		return None
+	pending = reason_code == "captcha_deferred"
+	rules: dict[str, RuleState] = {} if pending else dict.fromkeys(RULE_IDS, "INCONCLUSIVE")
+	look = record.first_look
+	step = record.captcha
+	return ScanResult(
+		scan_id=record.scan_id,
+		url=record.url,
+		status="pending" if pending else "INCONCLUSIVE",
+		reason_code=reason_code,
+		reason=reason,
+		rules=rules,
+		decided_at=datetime.now(UTC),
+		screenshot_file=look.screenshot_file if look is not None else None,
+		gate_rule=gate.rule,
+		vendor=gate.vendor,
+		llm_label=gate.llm.label if gate.llm is not None else None,
+		captcha_outcome=step.outcome if step is not None else None,
+	)
