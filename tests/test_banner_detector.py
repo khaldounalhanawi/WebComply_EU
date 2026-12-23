@@ -261,3 +261,74 @@ async def test_page_closed_during_the_wait_ends_it(page: Page, tmp_path: Path, s
 	assert search.accessibility_files == []
 	assert search.ended_at is not None
 	assert (search.ended_at - search.started_at).total_seconds() < 3
+
+
+IN_FLOW_BANNER = (
+	'<div class="notice">Diese Website verwendet Cookies. <button>OK</button></div>'
+	"<main><h1>Shop</h1><p>Unsere Produkte.</p></main>"
+)
+
+
+async def test_banner_in_the_page_flow_is_found_by_the_deep_search(
+	page: Page, tmp_path: Path, settings: WebComplySettings
+) -> None:
+	await page.set_content(IN_FLOW_BANNER)
+	search = await search_banner(page, tmp_path, settings)  # wait 0: the one check is also the last, so deep
+	assert search.hit is not None
+	assert search.hit.found_by == "deep_search"
+	assert search.hit.element == "div.notice"
+	assert search.hit.text.startswith("Diese Website verwendet Cookies.")
+
+
+async def test_deep_search_waits_for_the_long_phase(
+	page: Page, tmp_path: Path, settings: WebComplySettings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+	monkeypatch.setattr(banner_detector, "QUICK_PHASE_S", 1.0)
+	settings.banner_long_wait_s = 4
+	await page.set_content(IN_FLOW_BANNER)
+	search = await search_banner(page, tmp_path, settings)
+	assert search.hit is not None
+	assert search.hit.found_by == "deep_search"
+	assert search.found_after_s is not None
+	assert 1 <= search.found_after_s <= 2  # not in the quick rounds before
+	assert search.phase == "long"
+
+
+async def test_deep_search_also_runs_at_the_last_check(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
+	settings.banner_long_wait_s = 1.5  # shorter than the quick phase: no long phase at all
+	await page.set_content(IN_FLOW_BANNER)
+	search = await search_banner(page, tmp_path, settings)
+	assert search.hit is not None
+	assert search.hit.found_by == "deep_search"
+	assert search.found_after_s is not None
+	assert search.found_after_s >= 1
+
+
+async def test_deep_search_in_an_open_shadow_root(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
+	await page.set_content(
+		'<div id="host"></div><script>document.getElementById("host").attachShadow({ mode: "open" }).innerHTML ='
+		" '<section>We use cookies. <button>Reject all</button></section>';</script>"
+	)
+	search = await search_banner(page, tmp_path, settings)
+	assert search.hit is not None
+	assert search.hit.found_by == "deep_search"
+	assert search.hit.element == "section"
+
+
+@pytest.mark.parametrize(
+	"html",
+	[
+		# the OK button and the privacy word only meet in a page-long container: not a banner
+		f"<form><input><button>OK</button></form><p>{'Text. ' * 700}</p><p>Datenschutz</p>",
+		# a page section larger than 60% of the viewport
+		'<section style="height: 700px">Unsere Cookies sind lecker. <button>OK</button></section>',
+		# a hidden banner in the page flow is N2, not a deep-search hit
+		'<div style="display: none">Wir verwenden Cookies. <button>OK</button></div>',
+	],
+)
+async def test_deep_search_ignores_big_or_hidden_parts(
+	page: Page, tmp_path: Path, settings: WebComplySettings, html: str
+) -> None:
+	await page.set_content(html)
+	search = await search_banner(page, tmp_path, settings)
+	assert search.hit is None

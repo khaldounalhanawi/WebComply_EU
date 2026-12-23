@@ -181,7 +181,8 @@ HiddenReason = Literal["not_rendered", "invisible", "transparent", "zero_size", 
 class BannerHit(BaseModel):
 	"""A consent banner seen on the screen (node 5; later also node 6 and node 7)."""
 
-	found_by: Literal["detector"]  # node 6 will add cmp_rules / deep_search / llm_a11y
+	# detector: the quick check (node 5); deep_search: node 6 step 2. Later: cmp_rules (node 6 step 1), llm_a11y
+	found_by: Literal["detector", "deep_search"]
 	method: Literal["cmp_selector", "keywords"]  # a known consent tool's selector, or cookie words + a consent button
 	cmp: str | None = None  # the consent tool, when a selector found it, e.g. `OneTrust`
 	selector: str | None = None  # the CSS selector that matched; None for a keyword hit

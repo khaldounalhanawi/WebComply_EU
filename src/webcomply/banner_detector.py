@@ -127,11 +127,60 @@ KEYWORD_SEARCH_JS = (
 )
 
 
+# Deep search (node 6, phase 2): a banner that sits in the page flow instead of floating over it, e.g. a bar at the
+# top. Starts from each consent button on the screen (page and open shadow roots) and climbs to the nearest parent
+# whose text has a topic word; that parent counts if it is on the screen, at most `maxShare` of the viewport and at
+# most `maxTextChars` long, so a page section or the whole page never counts. Climbing from the buttons keeps it
+# cheap on big pages (no text read for every element).
+DEEP_SEARCH_JS = (
+	"(args) => {"
+	+ ON_SCREEN_JS
+	+ """
+	const topic = new RegExp(args.topic, "i");
+	const answer = new RegExp(args.answer, "i");
+	const controls = "button, a, [role=button], input[type=button], input[type=submit]";
+	const viewArea = window.innerWidth * window.innerHeight;
+	const parentOf = (node) => {
+		if (node.parentElement) return node.parentElement;
+		const root = node.getRootNode();
+		return root instanceof ShadowRoot ? root.host : null;
+	};
+	const bannerAround = (control) => {
+		for (let node = parentOf(control); node && node !== document.documentElement; node = parentOf(node)) {
+			const text = node.innerText || "";
+			if (text.length > args.maxTextChars) return null;
+			if (!topic.test(text)) continue;
+			const box = node.getBoundingClientRect();
+			const small = box.width * box.height <= args.maxShare * viewArea;
+			return hiddenReason(node) === null && small ? node : null;
+		}
+		return null;
+	};
+	const roots = [document];
+	for (let index = 0; index < roots.length; index++) {
+		for (const element of roots[index].querySelectorAll("*")) {
+			if (element.shadowRoot) roots.push(element.shadowRoot);
+		}
+	}
+	for (const root of roots) {
+		for (const control of root.querySelectorAll(controls)) {
+			if (hiddenReason(control) !== null || !answer.test(control.innerText || control.value || "")) continue;
+			const banner = bannerAround(control);
+			if (banner) return describe(banner, args.textChars);
+		}
+	}
+	return null;
+}"""
+)
+DEEP_MAX_SHARE = 0.6  # a banner in the page flow covers at most 60% of the viewport
+DEEP_MAX_TEXT_CHARS = 3000  # and has at most this much text
+
+
 def build_hit(found: dict[str, Any], **fields: Any) -> BannerHit:
 	"""A `BannerHit` from what a script read about the element, plus the fields only Python knows."""
 	box = BoundingBox(**found["box"])
+	fields.setdefault("found_by", "detector")
 	return BannerHit(
-		found_by="detector",
 		element=found["element"],
 		text=found["text"],
 		bounding_box=box,
@@ -197,13 +246,31 @@ async def find_by_keywords(page: Page) -> BannerHit | None:
 	return None
 
 
-async def find_banner(page: Page) -> BannerHit | None:
-	"""One quick check: known consent tools first, then cookie words with a consent button. A check that fails while
-	the page is still open (it was navigating) counts as nothing found; a closed page raises."""
+async def find_by_deep_search(page: Page) -> BannerHit | None:
+	"""Node 6 step 2: a banner in the page flow (see `DEEP_SEARCH_JS`), in the page and its open shadow roots."""
+	args = {
+		"topic": TOPIC_WORDS,
+		"answer": ANSWER_WORDS,
+		"textChars": TEXT_CHARS,
+		"maxShare": DEEP_MAX_SHARE,
+		"maxTextChars": DEEP_MAX_TEXT_CHARS,
+	}
+	found = await page.main_frame.evaluate(DEEP_SEARCH_JS, args)
+	if found is None:
+		return None
+	return build_hit(found, method="keywords", found_by="deep_search")
+
+
+async def find_banner(page: Page, deep: bool = False) -> BannerHit | None:
+	"""One check: known consent tools first, then cookie words with a consent button on a floating element; `deep`
+	adds the heavier steps of node 6 (deep search). A check that fails while the page is still open (it was
+	navigating) counts as nothing found; a closed page raises."""
 	try:
 		hit = await find_by_selectors(page)
 		if hit is None:
 			hit = await find_by_keywords(page)
+		if hit is None and deep:
+			hit = await find_by_deep_search(page)
 	except PlaywrightError as error:
 		if page.is_closed():
 			raise
@@ -213,18 +280,23 @@ async def find_banner(page: Page) -> BannerHit | None:
 
 
 async def wait_for_banner(page: Page, search: BannerSearch, long_wait_s: float) -> None:
-	"""Repeat the quick check every 0.5 s until a banner is on the screen or `long_wait_s` has passed. Notes the hit,
-	how many seconds after the start its check began, and the phase: quick (node 5) or long (node 6)."""
+	"""Repeat the quick check every 0.5 s until a banner is on the screen or `long_wait_s` has passed. The heavy
+	steps (node 6) join twice: at the first check of the long phase and at the last check, never in every round.
+	Notes the hit, how many seconds after the start its check began, and the phase: quick (node 5) or long."""
 	start = time.monotonic()
+	deep_searched = False
 	while True:
 		check_started_s = time.monotonic() - start
-		hit = await find_banner(page)
+		last_check = check_started_s + POLL_INTERVAL_S > long_wait_s
+		deep = last_check or (check_started_s >= QUICK_PHASE_S and not deep_searched)
+		hit = await find_banner(page, deep)
+		deep_searched = deep_searched or deep
 		if hit is not None:
 			search.hit = hit
 			search.found_after_s = round(check_started_s, 1)
 			search.phase = "quick" if check_started_s <= QUICK_PHASE_S else "long"
 			return
-		if time.monotonic() - start + POLL_INTERVAL_S > long_wait_s:
+		if last_check:
 			return
 		await asyncio.sleep(POLL_INTERVAL_S)
 
@@ -299,11 +371,12 @@ def log_banner(search: BannerSearch, long_wait_s: float) -> None:
 		name = hidden.cmp or hidden.element
 		log.warning("banner in the page code but not on the screen (N2): %s, %s", name, hidden.hidden)
 	if hit is None:
-		log.info("banner: none seen in %gs (the deeper search, node 6, is not built yet)", long_wait_s)
+		log.info("banner: none seen in %gs (the LLM steps, node 6 step 3 and node 7, are not built yet)", long_wait_s)
 		return
 	when = f"after {search.found_after_s:g}s, {search.phase} phase"
+	finder = hit.found_by.replace("_", " ")
 	if hit.method == "cmp_selector":
-		log.info("banner found by detector %s: %s (%s)", when, hit.cmp, hit.selector)
+		log.info("banner found by %s %s: %s (%s)", finder, when, hit.cmp, hit.selector)
 	else:
 		where = f" in iframe {hit.frame_url}" if hit.frame_url else ""
-		log.info("banner found by detector %s: cookie words and a consent button on %s%s", when, hit.element, where)
+		log.info("banner found by %s %s: cookie words and a consent button on %s%s", finder, when, hit.element, where)
