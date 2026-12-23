@@ -165,7 +165,8 @@ class CaptchaStep(BaseModel):
 
 
 class ScanRecord(BaseModel):
-	"""Everything known about one scan. Each pipeline node adds its own fields."""
+	"""The facts of one scan, written to `scan_record.json` and sealed by node 13. Nodes 1–12 add their own fields;
+	judgments (verdict, rule results, findings) go to `result.json` and later files outside the seal."""
 
 	scan_id: str
 	url: str

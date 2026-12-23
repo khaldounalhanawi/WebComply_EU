@@ -85,7 +85,7 @@ Each LLM step records what it was given and what it said. For the gate this is `
 - the label and the reason
 - the error, if there was no answer
 
-*Built (gate); the same for every planned LLM step, and sealed in the evidence manifest (node 13).*
+*Built (gate); the same for every planned LLM step. Steps that gather facts (gate V5, escalation step 3, vision V6) are sealed with the evidence (node 13); judgment steps (C7, C2 labels, legal agent) are recorded in the judgment files (`result.json`, `findings.json`), which cite the seal hash.*
 
 ## Privacy and keys
 
