@@ -70,6 +70,27 @@ async def test_scan_records_first_look(browser: Browser, site_url: str, settings
 	assert record.first_look is not None
 	assert record.first_look.status == 200
 	assert not (record.scan_dir / "result.json").exists()  # saw the real site: no verdict from node 4
+	assert record.banner is not None  # node 5 ran on the valid page
+	assert record.banner.hit is None  # ok.html has no banner
+	assert not (record.scan_dir / "screenshots" / "04_banner.png").exists()
+
+
+@pytest.mark.browser
+async def test_scan_finds_the_banner(browser: Browser, site_url: str, settings: WebComplySettings) -> None:
+	record = await scan(f"{site_url}/banner.html", ScannerSetup(settings=settings), browser)
+	assert record.banner is not None
+	assert record.banner.hit is not None
+	assert record.banner.hit.cmp == "OneTrust"
+	saved = json.loads((record.scan_dir / "scan_record.json").read_text(encoding="utf-8"))
+	assert saved["banner"]["hit"]["selector"] == "#onetrust-banner-sdk"
+	sums = (record.scan_dir / "SHA256SUMS").read_text(encoding="utf-8")
+	assert "screenshots/04_banner.png" in sums  # the banner screenshot is sealed with the rest
+
+
+@pytest.mark.browser
+async def test_blocked_site_gets_no_banner_search(browser: Browser, site_url: str, settings: WebComplySettings) -> None:
+	record = await scan(f"{site_url}/missing.html", ScannerSetup(settings=settings), browser)
+	assert record.banner is None
 
 
 @pytest.mark.browser

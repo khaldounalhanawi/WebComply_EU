@@ -22,9 +22,10 @@ models.ALLOW_MODEL_REQUESTS = False  # tests never call a real LLM provider; Tes
 
 
 @pytest.fixture(autouse=True)
-def no_ai_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
-	"""CLI runs in tests skip the LLM (no key here); tests of the AI path set it back on."""
+def test_run_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+	"""CLI runs in tests skip the LLM (no key here; tests of the AI path set it back on) and the banner wait."""
 	monkeypatch.setenv("WEBCOMPLY_USE_AI", "false")
+	monkeypatch.setenv("WEBCOMPLY_BANNER_LONG_WAIT_S", "0")  # one banner look: pages without a banner don't wait 10 s
 
 
 CHALLENGE_PAGE = "<title>Just a moment...</title><script>window._cf_chl_opt = {};</script>"
@@ -155,6 +156,7 @@ def settings(tmp_path: Path) -> WebComplySettings:
 		headless=True,
 		timeout_s=10,
 		traffic_wait_s=1,
+		banner_long_wait_s=0,
 		pause_s=0,
 	)
 

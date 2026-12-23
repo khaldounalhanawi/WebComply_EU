@@ -164,6 +164,40 @@ class CaptchaStep(BaseModel):
 	cookies_from_captcha: list[str] = []
 
 
+class BoundingBox(BaseModel):
+	"""Where an element sits on the screen, in CSS pixels from the top left of the viewport."""
+
+	x: float
+	y: float
+	width: float
+	height: float
+
+
+class BannerHit(BaseModel):
+	"""A consent banner seen on the screen (node 5; later also node 6 and node 7)."""
+
+	found_by: Literal["detector"]  # node 6 will add cmp_rules / deep_search / llm_a11y
+	method: Literal["cmp_selector", "keywords"]  # a known consent tool's selector, or cookie words + a consent button
+	cmp: str | None = None  # the consent tool, when a selector found it, e.g. `OneTrust`
+	selector: str | None = None  # the CSS selector that matched; None for a keyword hit
+	element: str  # short description of the element, e.g. `div#onetrust-banner-sdk.otFlat`
+	frame_url: str | None = None  # the iframe the banner text is in; None: the page itself
+	bounding_box: BoundingBox  # on the screen; for a banner inside an iframe, the iframe's box
+	text: str  # the start of the banner's visible text
+
+
+class BannerSearch(BaseModel):
+	"""What the banner detector (node 5) looked for after a valid gate, and what it saw."""
+
+	started_at: datetime  # UTC, right after the gate
+	ended_at: datetime | None = None  # UTC: when the banner was found, or the wait ran out
+	hit: BannerHit | None = None  # None: no banner seen within `banner_long_wait_s`
+	found_after_s: float | None = None  # seconds from `started_at` to the check that found it
+	phase: Literal["quick", "long"] | None = None  # quick: within the first 5 s (node 5); long: after (node 6)
+	screenshot_file: str | None = None  # the screen when the banner was found
+	error: str | None = None  # why the search stopped (the page went away), when it did
+
+
 class ScanRecord(BaseModel):
 	"""The facts of one scan, written to `scan_record.json` and sealed by node 13. Nodes 1–12 add their own fields;
 	judgments (verdict, rule results, findings) go to `result.json` and later files outside the seal."""
@@ -176,6 +210,7 @@ class ScanRecord(BaseModel):
 	first_look: FirstLook | None = None
 	gate: GateResult | None = None
 	captcha: CaptchaStep | None = None  # set only when the gate said captcha (node 3)
+	banner: BannerSearch | None = None  # set only when the latest look passed the gate (node 5)
 
 
 # The verdict on a scan (node 4, later node 15). Not a fact: it lives in `result.json`, outside the seal.

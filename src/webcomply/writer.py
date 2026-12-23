@@ -36,6 +36,8 @@ FIRST_LOOK_FILES = PageFiles("first_look.html.txt", "screenshots/01_first_look.p
 CAPTCHA_RELOAD_FILES = PageFiles("captcha_reload.html.txt", "screenshots/02_captcha_reload.png", "captcha-")
 # Node 3: the page after the human step, in the same context as the reload (so in the same HAR).
 AFTER_CAPTCHA_FILES = PageFiles("after_captcha.html.txt", "screenshots/03_after_captcha.png", "captcha-")
+# Node 5: the screen when the banner detector found a banner.
+BANNER_SCREENSHOT = "screenshots/04_banner.png"
 
 
 def write_page_files(first_look: FirstLook, scan_dir: Path, files: PageFiles = FIRST_LOOK_FILES) -> None:
@@ -43,11 +45,17 @@ def write_page_files(first_look: FirstLook, scan_dir: Path, files: PageFiles = F
 	if first_look.html is not None:
 		(scan_dir / files.html).write_text(first_look.html, encoding="utf-8")
 		first_look.html_file = files.html
-	if first_look.screenshot is not None:
-		screenshot_path = scan_dir / files.screenshot
-		screenshot_path.parent.mkdir(exist_ok=True)
-		screenshot_path.write_bytes(first_look.screenshot)
-		first_look.screenshot_file = files.screenshot
+	first_look.screenshot_file = write_screenshot(first_look.screenshot, scan_dir, files.screenshot)
+
+
+def write_screenshot(screenshot: bytes | None, scan_dir: Path, relative: str) -> str | None:
+	"""Write a PNG into the scan folder; returns its path inside the folder, or None when there is no screenshot."""
+	if screenshot is None:
+		return None
+	path = scan_dir / relative
+	path.parent.mkdir(exist_ok=True)
+	path.write_bytes(screenshot)
+	return relative
 
 
 async def save_downloads(recorder: NetworkRecorder, scan_dir: Path, prefix: str = "") -> None:

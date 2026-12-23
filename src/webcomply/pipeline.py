@@ -4,9 +4,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from playwright.async_api import Browser
+from playwright.async_api import Browser, Page
 
 from webcomply.active_scan import current_scan_dir
+from webcomply.banner_detector import search_banner
 from webcomply.browser import BrowserSession
 from webcomply.config import ScannerSetup, WebComplySettings
 from webcomply.evidence import seal_scan_folder
@@ -66,18 +67,28 @@ def create_scan_record(url: str, scans_dir: Path) -> ScanRecord:
 	)
 
 
-async def take_first_look(
-	browser: Browser, record: ScanRecord, settings: WebComplySettings, files: PageFiles = FIRST_LOOK_FILES
-) -> FirstLook:
-	"""Node 1: load the site in a fresh context, take the light snapshot, write its files under `files`."""
+async def look_at_site(browser: Browser, record: ScanRecord, setup: ScannerSetup) -> None:
+	"""Nodes 1, 2 and 5 in one fresh context: load the site and take the first look, run the gate, and on a valid
+	page look for the banner while it is still open. Closing the context at the end writes the HAR."""
+	settings = setup.settings
+	files = FIRST_LOOK_FILES
 	session, first_look = await load_site(browser, record.url, settings, record.scan_dir, files.har_prefix)
 	try:
 		await take_snapshot(session, first_look, settings)
 		note_look(first_look, record.scan_dir, files)
+		record.first_look = first_look
+		record.gate = await run_gate(first_look, setup.gate_agent)
+		log_gate(record.gate)
+		await look_for_banner(session.page, record, settings)
 		await save_downloads(session.recorder, record.scan_dir, files.har_prefix)
 	finally:
-		await session.close()  # writes the HAR; later nodes will keep the session open and evidence.py closes it
-	return first_look
+		await session.close()
+
+
+async def look_for_banner(page: Page, record: ScanRecord, settings: WebComplySettings) -> None:
+	"""Node 5, only when the latest look passed the gate: a captcha or blocked page has no banner to judge."""
+	if record.gate is not None and record.gate.status == "valid":
+		record.banner = await search_banner(page, record.scan_dir, settings)
 
 
 def note_look(look: FirstLook, scan_dir: Path, files: PageFiles) -> None:
@@ -118,10 +129,7 @@ async def scan(url: str, setup: ScannerSetup, browser: Browser, run: RunIndex | 
 		log.info("scan %s started: %s (site domain %s)", record.scan_id, url, record.site_domain)
 		settings = setup.settings
 		log.debug("timeout %gs, traffic wait %gs, dir %s", settings.timeout_s, settings.traffic_wait_s, record.scan_dir)
-		first_look = await take_first_look(browser, record, settings)
-		record.first_look = first_look
-		record.gate = await run_gate(first_look, setup.gate_agent)
-		log_gate(record.gate)
+		await look_at_site(browser, record, setup)
 		log.info("scan %s finished", record.scan_id)
 	finally:
 		write_record(record)
@@ -173,6 +181,7 @@ async def reload_captcha_site(
 		apply_reload(record, look, gate, cookie_names)
 		if gate.status == "captcha":
 			await solve_with_human(session, record, setup, prompter)
+		await look_for_banner(session.page, record, settings)
 		await save_downloads(session.recorder, record.scan_dir, files.har_prefix)
 	finally:
 		await session.close()  # writes the HAR of the reload and the human step

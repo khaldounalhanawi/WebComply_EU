@@ -66,10 +66,13 @@ Sites are scanned one at a time, with a pause between them (10 s by default). A 
 | `scan.log` | step-by-step log of that scan |
 | `first_look.html.txt` | the page code as loaded; `.txt` so a double-click never runs the site's scripts again |
 | `screenshots/01_first_look.png` | what the visible window showed |
+| `screenshots/04_banner.png` | the screen when a consent banner was found (see Banner below) |
 | `network/attempt-1.har` | the full network recording (open it in your browser's dev tools); response bodies lie next to it. A retry gets `attempt-2.har` |
 | `downloads/` | only with `WEBCOMPLY_ALLOW_DOWNLOADS=true`: kept files, renamed to `….download` so they never run by a double-click, with any character other than letters, digits, `.`, `_` and `-` in the site's file name turned into `_`; size and SHA-256 are in the record |
 
 At the end of a run, every site that couldn't be opened is listed as `NOT LOADED (scan id): reason`.
+
+**Banner.** On a page that passed the gate, the scan looks for a consent banner on the screen while the page is still open: first the banner elements of common consent tools (OneTrust, Cookiebot, Usercentrics, Didomi, Sourcepoint, TrustArc, …), then any element floating over the page that talks about cookies or consent (German, English, French) and has a button such as "Akzeptieren", "Reject" or "Refuser", in the page, its open shadow roots and its iframes. The terminal says what it found (`banner found by detector: OneTrust (#onetrust-banner-sdk)`), and `scan_record.json` keeps it under `banner`: the tool, the element, its box on the screen and the start of its text. A banner that is in the page code but not on the screen doesn't count yet. Pages with no banner found are not judged yet: the further search steps come later.
 
 **Run index.** Every `scan` and `batch` run also writes `scans/runs/<run_id>.json` (named after its UTC start time): the settings used (never keys), start and end time, and one line per site with its `scan_id`, URL, `status` (`INCONCLUSIVE`, `pending`, `aborted` for a site you skipped with `abort`, or empty while there is no verdict yet), `reason_code`, `seal_hash` and folder. Lines of a batch file that were not scanned are listed under `rejected`, with the reason. It is rewritten after each site, so it shows how far a run got; an empty `ended_at` means the run stopped early. It only points to the scan folders and copies none of their evidence.
 
@@ -142,6 +145,7 @@ Settings come from environment variables or a `.env` file in the project folder.
 | `WEBCOMPLY_SANDBOX` | `true` | Chromium's own sandbox for scanned pages. `false` only where it can't start (Docker, newer Ubuntu, CI); see [Dealing with shady websites](#dealing-with-shady-websites) |
 | `WEBCOMPLY_ALLOW_DOWNLOADS` | `false` | `true`: accept files that sites send instead of cancelling them (they will be listed in the evidence and report) |
 | `WEBCOMPLY_TRAFFIC_WAIT_S` | `5` | after the page has loaded, wait at most this long for network traffic to stop, in seconds |
+| `WEBCOMPLY_BANNER_LONG_WAIT_S` | `10` | after the gate, keep looking for a consent banner this long in all, in seconds (checked every 0.5 s; the first 5 s are the quick phase; `0` = one look) |
 | `WEBCOMPLY_GATE_MODEL` | `anthropic:claude-haiku-5-5` | model for the gate's text check, any [Pydantic AI model](https://ai.pydantic.dev/models/); a fast, small tier is enough |
 | `WEBCOMPLY_USE_AI` | `true` | `false`: no LLM calls; same as `--no-ai` |
 | `WEBCOMPLY_CAPTCHA_MODE` | `ask` | captcha sites: `ask`, `defer` or `skip` (see Captcha sites); same as `--captcha` |

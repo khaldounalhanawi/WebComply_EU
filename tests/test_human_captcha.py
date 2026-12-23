@@ -207,6 +207,7 @@ async def test_unsolved_captcha_ends_after_the_deadline(
 	assert step is not None
 	assert step.outcome == "not_solved_in_time"
 	assert step.ended_by == "timeout"
+	assert record.banner is None  # still a captcha: no banner search
 	assert step.human_assisted
 	assert step.started_at is not None
 	assert step.ended_at is not None
@@ -344,6 +345,8 @@ async def test_solved_captcha_gives_a_new_first_look(
 	assert len(step.captcha_looks) == 2
 	assert look.screenshot_file == "screenshots/03_after_captcha.png"
 	assert (record.scan_dir / "after_captcha.html.txt").exists()
+	assert record.banner is not None  # node 5 looked at the solved page, in the same context
+	assert record.banner.hit is None
 
 
 @pytest.mark.browser
@@ -358,6 +361,7 @@ async def test_challenge_that_reloads_itself_keeps_the_wait_going(
 	assert step is not None
 	assert step.outcome == "not_solved_in_time"  # the new page was a captcha too, so the wait went on
 	assert len(step.captcha_looks) == 1  # the quick check writes nothing into the record
+	assert records[0].banner is None  # still a captcha: no banner search
 
 
 @pytest.mark.browser

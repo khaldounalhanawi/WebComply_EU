@@ -24,6 +24,9 @@ class WebComplySettings(BaseSettings):
 	sandbox: bool = True
 	allow_downloads: bool = False  # true: keep files a site sends (they must then go into the evidence and report)
 	traffic_wait_s: float = Field(default=5.0, ge=0)  # after the load event, wait at most this long for quiet network
+	# Banner search (nodes 5–6): how long to keep looking for a consent banner after the gate, in all. The first 5 s
+	# are the quick phase (node 5); the rest is the long phase (node 6). 0: one look, no waiting.
+	banner_long_wait_s: float = Field(default=10.0, ge=0)
 	# Gate LLM (V5), any Pydantic AI model string. The key goes in the provider's own variable (ANTHROPIC_API_KEY, ...).
 	gate_model: str = "anthropic:claude-haiku-5-5"
 	use_ai: bool = True  # false (`--no-ai`): no LLM calls; pages that pass V1–V4 are marked unsure

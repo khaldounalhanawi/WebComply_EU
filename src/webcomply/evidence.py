@@ -24,6 +24,7 @@ MANIFEST_SETTINGS = {
 	"allow_downloads",
 	"timeout_s",
 	"traffic_wait_s",
+	"banner_long_wait_s",
 	"use_ai",
 	"gate_model",
 	"captcha_mode",
