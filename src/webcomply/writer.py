@@ -38,6 +38,8 @@ CAPTCHA_RELOAD_FILES = PageFiles("captcha_reload.html.txt", "screenshots/02_capt
 AFTER_CAPTCHA_FILES = PageFiles("after_captcha.html.txt", "screenshots/03_after_captcha.png", "captcha-")
 # Node 5: the screen when the banner detector found a banner.
 BANNER_SCREENSHOT = "screenshots/04_banner.png"
+# Node 5: the accessibility tree of each frame at the end of the banner search; place is `page` or `frame`.
+ACCESSIBILITY_FILE = "accessibility/{number:02d}_{place}.yaml"
 
 
 def write_page_files(first_look: FirstLook, scan_dir: Path, files: PageFiles = FIRST_LOOK_FILES) -> None:
@@ -46,6 +48,14 @@ def write_page_files(first_look: FirstLook, scan_dir: Path, files: PageFiles = F
 		(scan_dir / files.html).write_text(first_look.html, encoding="utf-8")
 		first_look.html_file = files.html
 	first_look.screenshot_file = write_screenshot(first_look.screenshot, scan_dir, files.screenshot)
+
+
+def write_text_file(text: str, scan_dir: Path, relative: str) -> str:
+	"""Write a text file into the scan folder, creating its folder; returns its path inside the scan folder."""
+	path = scan_dir / relative
+	path.parent.mkdir(exist_ok=True)
+	path.write_text(text, encoding="utf-8")
+	return relative
 
 
 def write_screenshot(screenshot: bytes | None, scan_dir: Path, relative: str) -> str | None:

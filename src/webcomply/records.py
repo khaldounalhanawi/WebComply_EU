@@ -173,6 +173,11 @@ class BoundingBox(BaseModel):
 	height: float
 
 
+# Why a banner element is not on the screen (N2): display none or in a hidden parent; visibility hidden; opacity 0;
+# no width or height; outside the viewport.
+HiddenReason = Literal["not_rendered", "invisible", "transparent", "zero_size", "off_screen"]
+
+
 class BannerHit(BaseModel):
 	"""A consent banner seen on the screen (node 5; later also node 6 and node 7)."""
 
@@ -183,18 +188,30 @@ class BannerHit(BaseModel):
 	element: str  # short description of the element, e.g. `div#onetrust-banner-sdk.otFlat`
 	frame_url: str | None = None  # the iframe the banner text is in; None: the page itself
 	bounding_box: BoundingBox  # on the screen; for a banner inside an iframe, the iframe's box
-	text: str  # the start of the banner's visible text
+	text: str  # the start of the banner's text
+	hidden: HiddenReason | None = None  # why it is not on the screen; None: it is (only a hidden banner has one)
+
+
+class AccessibilityFile(BaseModel):
+	"""The accessibility tree of one frame (roles, names, nesting), as Playwright's ARIA snapshot (YAML)."""
+
+	frame_url: str | None  # None: the page itself; the tree of a page does not go into its iframes
+	file: str  # inside the scan folder, e.g. `accessibility/01_page.yaml`
 
 
 class BannerSearch(BaseModel):
 	"""What the banner detector (node 5) looked for after a valid gate, and what it saw."""
 
 	started_at: datetime  # UTC, right after the gate
-	ended_at: datetime | None = None  # UTC: when the banner was found, or the wait ran out
+	ended_at: datetime | None = None  # UTC: when the search ended, its files written
 	hit: BannerHit | None = None  # None: no banner seen within `banner_long_wait_s`
 	found_after_s: float | None = None  # seconds from `started_at` to the check that found it
 	phase: Literal["quick", "long"] | None = None  # quick: within the first 5 s (node 5); long: after (node 6)
 	screenshot_file: str | None = None  # the screen when the banner was found
+	# N2: no banner on the screen, but one in the page code (a known tool's element, or cookie words with a consent
+	# button), checked once after the wait. Rules C2/C3 may still read it.
+	hidden_banner: BannerHit | None = None
+	accessibility_files: list[AccessibilityFile] = []  # accessibility tree at the end of the search, one per frame
 	error: str | None = None  # why the search stopped (the page went away), when it did
 
 

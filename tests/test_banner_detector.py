@@ -96,20 +96,103 @@ async def test_banner_inside_an_iframe(page: Page, tmp_path: Path, settings: Web
 		# a sticky header with a privacy link but no consent button
 		'<header style="position: sticky; top: 0">Shop <a href="/privacy">Datenschutz</a> <a href="/cart">Warenkorb</a>'
 		"</header><p>Text</p>",
-		# a known tool's banner that is hidden or off the screen (N2, step 2)
-		'<div id="onetrust-banner-sdk" style="display: none">Cookies <button>Accept</button></div>',
-		'<div id="onetrust-banner-sdk" style="position: fixed; top: -500px; height: 100px">Cookies'
-		" <button>Accept</button></div>",
-		'<div class="cookie-bar" style="position: fixed; bottom: 0; opacity: 0">Cookies <button>Accept</button></div>',
 	],
 )
 async def test_no_banner_seen(page: Page, tmp_path: Path, settings: WebComplySettings, html: str) -> None:
 	await page.set_content(html)
 	search = await search_banner(page, tmp_path, settings)
 	assert search.hit is None
+	assert search.hidden_banner is None
 	assert search.error is None
 	assert search.screenshot_file is None
 	assert not (tmp_path / "screenshots").exists()
+
+
+HIDDEN_BUTTON = "Cookies <button>Accept</button></div>"
+
+
+@pytest.mark.parametrize(
+	("html", "method", "reason"),
+	[
+		(f'<div id="onetrust-banner-sdk" style="display: none">{HIDDEN_BUTTON}', "cmp_selector", "not_rendered"),
+		(
+			f'<div style="display: none"><div id="onetrust-banner-sdk">{HIDDEN_BUTTON}</div>',
+			"cmp_selector",
+			"not_rendered",
+		),
+		(f'<div id="CybotCookiebotDialog" style="visibility: hidden">{HIDDEN_BUTTON}', "cmp_selector", "invisible"),
+		(f'<div id="didomi-notice" style="position: fixed; opacity: 0">{HIDDEN_BUTTON}', "cmp_selector", "transparent"),
+		(
+			f'<div id="cmpbox" style="position: fixed; top: -500px; height: 100px">{HIDDEN_BUTTON}',
+			"cmp_selector",
+			"off_screen",
+		),
+		(
+			f'<div class="cookie-bar" style="position: fixed; bottom: 0; opacity: 0">{HIDDEN_BUTTON}',
+			"keywords",
+			"transparent",
+		),
+		(
+			f'<div class="cookie-bar" style="position: fixed; left: -2000px; width: 300px">{HIDDEN_BUTTON}',
+			"keywords",
+			"off_screen",
+		),
+	],
+)
+async def test_hidden_banner_is_noted_for_n2(
+	page: Page, tmp_path: Path, settings: WebComplySettings, html: str, method: str, reason: str
+) -> None:
+	await page.set_content(f"<h1>Shop</h1>{html}")
+	search = await search_banner(page, tmp_path, settings)
+	assert search.hit is None
+	assert search.hidden_banner is not None
+	assert search.hidden_banner.method == method
+	assert search.hidden_banner.hidden == reason
+	assert search.hidden_banner.text.startswith("Cookies")
+	assert search.screenshot_file is None
+
+
+async def test_visible_box_with_hidden_cookie_text_is_not_a_banner(
+	page: Page, tmp_path: Path, settings: WebComplySettings
+) -> None:
+	await page.set_content(
+		'<div style="position: fixed; bottom: 0; width: 100%; height: 50px">'
+		'<div style="visibility: hidden">Cookies <button>Accept</button></div></div>'
+	)
+	search = await search_banner(page, tmp_path, settings)
+	assert search.hit is None  # judged by the text it shows: none
+
+
+async def test_visible_banner_has_no_hidden_one(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
+	await page.set_content(f'{COOKIE_BAR}<div id="onetrust-banner-sdk" style="display: none">{HIDDEN_BUTTON}')
+	search = await search_banner(page, tmp_path, settings)
+	assert search.hit is not None
+	assert search.hit.hidden is None
+	assert search.hidden_banner is None  # N2 is only looked for when no banner is on the screen
+
+
+async def test_accessibility_tree_kept_per_frame(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
+	await page.set_content(
+		f"<h1>Shop</h1>{COOKIE_BAR}"
+		'<iframe srcdoc="<p>Nous utilisons des cookies.</p><button>Tout accepter</button>"></iframe>'
+	)
+	await page.wait_for_function("document.querySelector('iframe').contentDocument.body?.innerText")
+	search = await search_banner(page, tmp_path, settings)
+	files = search.accessibility_files
+	assert [entry.file for entry in files] == ["accessibility/01_page.yaml", "accessibility/02_frame.yaml"]
+	assert files[0].frame_url is None
+	assert files[1].frame_url == "about:srcdoc"
+	page_tree = (tmp_path / files[0].file).read_text(encoding="utf-8")
+	assert 'button "Alle akzeptieren"' in page_tree
+	assert "Tout accepter" not in page_tree  # the page's tree does not go into the iframe
+	frame_tree = (tmp_path / files[1].file).read_text(encoding="utf-8")
+	assert 'button "Tout accepter"' in frame_tree
+
+
+async def test_accessibility_tree_kept_without_banner(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
+	await page.set_content("<h1>A plain page</h1>")
+	search = await search_banner(page, tmp_path, settings)
+	assert [entry.file for entry in search.accessibility_files] == ["accessibility/01_page.yaml"]
 
 
 async def test_page_gone_is_recorded_not_raised(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
@@ -175,5 +258,6 @@ async def test_page_closed_during_the_wait_ends_it(page: Page, tmp_path: Path, s
 	search = await search_banner(page, tmp_path, settings)
 	assert search.hit is None
 	assert search.error is not None
+	assert search.accessibility_files == []
 	assert search.ended_at is not None
 	assert (search.ended_at - search.started_at).total_seconds() < 3

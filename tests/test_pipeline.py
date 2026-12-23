@@ -85,6 +85,7 @@ async def test_scan_finds_the_banner(browser: Browser, site_url: str, settings: 
 	assert saved["banner"]["hit"]["selector"] == "#onetrust-banner-sdk"
 	sums = (record.scan_dir / "SHA256SUMS").read_text(encoding="utf-8")
 	assert "screenshots/04_banner.png" in sums  # the banner screenshot is sealed with the rest
+	assert "accessibility/01_page.yaml" in sums
 
 
 @pytest.mark.browser
