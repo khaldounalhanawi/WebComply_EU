@@ -48,8 +48,12 @@ indent-style = "tab"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["scripts"]
 asyncio_mode = "auto"
 markers = ["browser: needs a real browser (Playwright); skipped by the pre-commit hook"]
+
+[tool.ty.environment]
+extra-paths = ["scripts"]
 
 [tool.pyright]
 venvPath = "."

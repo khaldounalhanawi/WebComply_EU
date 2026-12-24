@@ -19,6 +19,20 @@ cp .env.example .env                 # then put your LLM key in .env (see below)
 
 How the scan keeps LLM use cheap, reliable and safe: [AI_POLICY.md](AI_POLICY.md).
 
+**Cookie-banner rules.** The banner search uses the cookie-banner rules of [autoconsent](https://github.com/duckduckgo/autoconsent) (DuckDuckGo, MPL-2.0). They are not installed by `uv sync`: a pinned copy ships in `src/webcomply/rules/autoconsent/` (`rules.json`, its `LICENSE`, and `lock.json` with the approved version, commit and SHA-256). Only the parts that recognise a banner are kept; the parts that click or hide banners are cut out, and none of autoconsent's code runs.
+
+### Updating the cookie rules
+
+Pick a release that has been out for a few weeks (not the newest: hijacked releases are usually caught and pulled within days), then:
+
+```bash
+uv run python scripts/update_autoconsent.py --check v18.14.0   # look: date, commit, rule count, SHA-256; changes nothing
+# approve: copy the printed values into src/webcomply/rules/autoconsent/lock.json
+uv run python scripts/update_autoconsent.py                    # fetch the approved version and replace the rules
+```
+
+The second command refuses to write anything if the tag now points to another commit or the cut file's SHA-256 differs from the approved one. Choosing the version and approving the hash stay manual on purpose.
+
 ## Usage
 
 ```bash
