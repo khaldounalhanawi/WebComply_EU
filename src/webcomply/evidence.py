@@ -70,6 +70,7 @@ class ScanManifest(BaseModel):
 	captcha_outcome: CaptchaOutcome | None
 	captcha_started_at: datetime | None
 	captcha_ended_at: datetime | None
+	cmp_rules: str | None  # the autoconsent rules the banner search checked, e.g. "autoconsent v18.9.0"
 
 
 def find_versions(browser_version: str) -> SoftwareVersions:
@@ -119,6 +120,7 @@ def build_manifest(record: ScanRecord, settings: WebComplySettings, browser_vers
 		captcha_outcome=step.outcome if step is not None else None,
 		captcha_started_at=step.started_at if step is not None else None,
 		captcha_ended_at=step.ended_at if step is not None else None,
+		cmp_rules=record.banner.cmp_rules if record.banner is not None else None,
 	)
 
 

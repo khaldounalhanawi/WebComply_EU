@@ -79,16 +79,16 @@ async def look_at_site(browser: Browser, record: ScanRecord, setup: ScannerSetup
 		record.first_look = first_look
 		record.gate = await run_gate(first_look, setup.gate_agent)
 		log_gate(record.gate)
-		await look_for_banner(session.page, record, settings)
+		await look_for_banner(session.page, record, setup)
 		await save_downloads(session.recorder, record.scan_dir, files.har_prefix)
 	finally:
 		await session.close()
 
 
-async def look_for_banner(page: Page, record: ScanRecord, settings: WebComplySettings) -> None:
-	"""Node 5, only when the latest look passed the gate: a captcha or blocked page has no banner to judge."""
+async def look_for_banner(page: Page, record: ScanRecord, setup: ScannerSetup) -> None:
+	"""Nodes 5–6, only when the latest look passed the gate: a captcha or blocked page has no banner to judge."""
 	if record.gate is not None and record.gate.status == "valid":
-		record.banner = await search_banner(page, record.scan_dir, settings)
+		record.banner = await search_banner(page, record.scan_dir, setup.settings, setup.cmp_rules)
 
 
 def note_look(look: FirstLook, scan_dir: Path, files: PageFiles) -> None:
@@ -181,7 +181,7 @@ async def reload_captcha_site(
 		apply_reload(record, look, gate, cookie_names)
 		if gate.status == "captcha":
 			await solve_with_human(session, record, setup, prompter)
-		await look_for_banner(session.page, record, settings)
+		await look_for_banner(session.page, record, setup)
 		await save_downloads(session.recorder, record.scan_dir, files.har_prefix)
 	finally:
 		await session.close()  # writes the HAR of the reload and the human step

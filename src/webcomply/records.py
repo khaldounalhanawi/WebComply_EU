@@ -181,11 +181,14 @@ HiddenReason = Literal["not_rendered", "invisible", "transparent", "zero_size", 
 class BannerHit(BaseModel):
 	"""A consent banner seen on the screen (node 5; later also node 6 and node 7)."""
 
-	# detector: the quick check (node 5); deep_search: node 6 step 2. Later: cmp_rules (node 6 step 1), llm_a11y
-	found_by: Literal["detector", "deep_search"]
-	method: Literal["cmp_selector", "keywords"]  # a known consent tool's selector, or cookie words + a consent button
-	cmp: str | None = None  # the consent tool, when a selector found it, e.g. `OneTrust`
-	selector: str | None = None  # the CSS selector that matched; None for a keyword hit
+	# detector: the quick check (node 5); cmp_rules: autoconsent's rules (node 6 step 1); deep_search: node 6 step 2.
+	# Later: llm_a11y
+	found_by: Literal["detector", "cmp_rules", "deep_search"]
+	# a known consent tool's selector, an autoconsent rule, or cookie words + a consent button
+	method: Literal["cmp_selector", "cmp_rule", "keywords"]
+	cmp: str | None = None  # the consent tool or autoconsent rule name, e.g. `OneTrust`; None for a keyword hit
+	# the CSS selector that matched (an autoconsent chain through shadow roots / iframes joined by ` >> `)
+	selector: str | None = None
 	element: str  # short description of the element, e.g. `div#onetrust-banner-sdk.otFlat`
 	frame_url: str | None = None  # the iframe the banner text is in; None: the page itself
 	bounding_box: BoundingBox  # on the screen; for a banner inside an iframe, the iframe's box
@@ -214,6 +217,7 @@ class BannerSearch(BaseModel):
 	hidden_banner: BannerHit | None = None
 	accessibility_files: list[AccessibilityFile] = []  # accessibility tree at the end of the search, one per frame
 	error: str | None = None  # why the search stopped (the page went away), when it did
+	cmp_rules: str | None = None  # the autoconsent rules checked, e.g. "autoconsent v18.9.0"; None: not used
 
 
 class ScanRecord(BaseModel):

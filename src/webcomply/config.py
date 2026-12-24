@@ -1,10 +1,11 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from webcomply.cmp_rules import CmpRules, load_cmp_rules
 from webcomply.gate_llm import GateAgent
 
 CaptchaMode = Literal["ask", "defer", "skip"]  # what to do with captcha sites (node 3); see `captcha_mode`
@@ -42,3 +43,4 @@ class ScannerSetup:
 
 	settings: WebComplySettings
 	gate_agent: GateAgent | None = None  # None: AI is off, the gate skips V5
+	cmp_rules: CmpRules = field(default_factory=load_cmp_rules)  # autoconsent rules (node 6), checked on load

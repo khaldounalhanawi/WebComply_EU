@@ -6,7 +6,8 @@ import pytest
 from playwright.async_api import Browser, Page
 
 from webcomply import banner_detector
-from webcomply.banner_detector import search_banner
+from webcomply.banner_detector import find_banner, search_banner
+from webcomply.cmp_rules import CmpRules, load_cmp_rules
 from webcomply.config import WebComplySettings
 
 pytestmark = pytest.mark.browser
@@ -332,3 +333,127 @@ async def test_deep_search_ignores_big_or_hidden_parts(
 	await page.set_content(html)
 	search = await search_banner(page, tmp_path, settings)
 	assert search.hit is None
+
+
+# a static bar in the page flow, without consent words: only the shipped autoconsent rule `cookieacceptbar` knows it
+RULE_ONLY_BAR = (
+	'<div id="cookieAcceptBar" class="cookieAcceptBar">Wir nutzen Tracking. <button>Weiter</button></div>'
+	"<main><h1>Shop</h1></main>"
+)
+BOX = '<div id="box" style="height: 80px">Hinweis <button id="go">Weiter</button></div>'
+
+
+def make_rules(page_rules: list[dict], frame_rules: list[dict] | None = None) -> CmpRules:
+	return CmpRules(version="v0.0.0", commit="0" * 40, sha256="", page_rules=page_rules, frame_rules=frame_rules or [])
+
+
+def make_rule(detect_cmp: list[dict], detect_popup: list[dict] | None = None, **extra: object) -> dict:
+	popup = detect_popup if detect_popup is not None else [{"visible": "#box"}]
+	return {"name": "test-rule", "detectCmp": detect_cmp, "detectPopup": popup, **extra}
+
+
+async def test_banner_known_only_to_autoconsent_is_found_by_its_rule(
+	page: Page, tmp_path: Path, settings: WebComplySettings
+) -> None:
+	await page.set_content(RULE_ONLY_BAR)
+	cmp_rules = load_cmp_rules()
+	search = await search_banner(page, tmp_path, settings, cmp_rules)
+	assert search.hit is not None
+	assert search.hit.found_by == "cmp_rules"
+	assert search.hit.method == "cmp_rule"
+	assert search.hit.cmp == "cookieacceptbar"
+	assert search.hit.selector == "#cookieAcceptBar.cookieAcceptBar"
+	assert search.hit.element == "div#cookieAcceptBar.cookieAcceptBar"
+	assert search.cmp_rules == "autoconsent v18.9.0"
+	assert search.screenshot_file == "screenshots/04_banner.png"
+
+
+async def test_without_rules_that_bar_is_not_found(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
+	await page.set_content(RULE_ONLY_BAR)
+	search = await search_banner(page, tmp_path, settings)
+	assert search.hit is None
+	assert search.cmp_rules is None
+
+
+async def test_rules_are_a_heavy_step(page: Page) -> None:
+	await page.set_content(BOX)
+	cmp_rules = make_rules([make_rule([{"exists": "#go"}])])
+	assert await find_banner(page, deep=False, cmp_rules=cmp_rules) is None  # not in the quick rounds
+	hit = await find_banner(page, deep=True, cmp_rules=cmp_rules)
+	assert hit is not None
+	assert hit.found_by == "cmp_rules"
+
+
+@pytest.mark.parametrize(
+	("rule", "found"),
+	[
+		(make_rule([{"exists": "#go"}]), True),
+		(make_rule([{"exists": "#missing"}]), False),  # the consent tool is not on the page
+		(make_rule([{"exists": "#go"}], [{"visible": "#missing"}]), False),  # the tool is there, its popup is not
+		(make_rule([{"exists": "#go", "negated": True}]), False),
+		(make_rule([{"exists": "#missing", "negated": True}]), True),
+		(make_rule([{"exists": "#missing", "optional": True}, {"exists": "#go"}]), True),
+		(make_rule([{"any": [{"exists": "#missing"}, {"exists": "#go"}]}]), True),
+		(make_rule([{"visible": ".item"}]), False),  # check "all": one of the two is hidden
+		(make_rule([{"visible": ".item", "check": "any"}]), True),
+		(make_rule([{"visible": ".gone", "check": "none"}]), True),
+		(make_rule([{"waitForVisible": ".item"}]), True),  # waits are checked at once; its default check is "any"
+		(make_rule([{"if": {"exists": "#no"}, "then": [{"exists": "#no"}], "else": [{"exists": "#go"}]}]), True),
+		(make_rule([{"exists": "xpath///button[@id='go']"}]), True),
+		(make_rule([{"exists": ["#host", ".inner"]}]), True),  # a chain into an open shadow root
+		(make_rule([{"exists": ["#host", ".missing"]}]), False),
+		(make_rule([{"eval": "EVAL_SOMETHING"}]), False),  # autoconsent's own scripts are never run
+		(make_rule([{"eval": "EVAL_SOMETHING", "negated": True}]), False),
+		(make_rule([{"click": "#go"}]), False),  # not a detection step: unknown, fails, and nothing is clicked
+		(make_rule([{"exists": "#go"}], runContext={"urlPattern": "^https://shop\\.example/"}), False),
+		(make_rule([{"exists": "#go"}], runContext={"urlPattern": "^about:"}), True),
+	],
+)
+async def test_rule_steps_are_checked_like_autoconsent(page: Page, rule: dict, found: bool) -> None:
+	await page.set_content(
+		f"{BOX}<span class='item'>a</span><span class='item' style='display: none'>b</span>"
+		"<span class='gone' style='display: none'>c</span><div id='host'></div>"
+		"<script>document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML ="
+		" '<i class=\"inner\">x</i>';"
+		" document.getElementById('go').onclick = () => { window.clicked = true; };</script>"
+	)
+	hit = await find_banner(page, deep=True, cmp_rules=make_rules([rule]))
+	assert (hit is not None) == found
+	assert await page.evaluate("window.clicked === undefined")
+
+
+async def test_cookie_step_reads_the_page_cookies(page: Page) -> None:
+	# served from a made-up address by Playwright itself (no network), because about:blank has no cookies
+	await page.route("https://shop.example/", lambda route: route.fulfill(content_type="text/html", body=BOX))
+	await page.goto("https://shop.example/")
+	await page.evaluate("document.cookie = 'seen=1'")
+	assert await find_banner(page, deep=True, cmp_rules=make_rules([make_rule([{"cookieContains": "seen=1"}])]))
+	assert not await find_banner(page, deep=True, cmp_rules=make_rules([make_rule([{"cookieContains": "other"}])]))
+
+
+async def test_rule_banner_off_the_screen_does_not_count(page: Page) -> None:
+	# autoconsent calls a transparent element visible; a hit must be a banner on the screen
+	await page.set_content('<div id="box" style="opacity: 0">Hinweis <button id="go">Weiter</button></div>')
+	assert await find_banner(page, deep=True, cmp_rules=make_rules([make_rule([{"exists": "#go"}])])) is None
+
+
+async def test_broken_rule_is_passed_over(page: Page) -> None:
+	await page.set_content(BOX)
+	broken = make_rule([{"exists": "div[[["}]) | {"name": "broken"}
+	working = make_rule([{"exists": "#go"}]) | {"name": "working"}
+	hit = await find_banner(page, deep=True, cmp_rules=make_rules([broken, working]))
+	assert hit is not None
+	assert hit.cmp == "working"
+
+
+async def test_frame_rule_finds_a_banner_inside_an_iframe(page: Page) -> None:
+	await page.set_content(
+		f"<main>Artikel</main><iframe style='border: 0' width='600' height='200' srcdoc='{BOX}'></iframe>"
+	)
+	page_only = make_rules([make_rule([{"exists": "#go"}])])
+	assert await find_banner(page, deep=True, cmp_rules=page_only) is None  # page rules don't run in iframes
+	in_frames = make_rules([], [make_rule([{"exists": "#go"}])])
+	hit = await find_banner(page, deep=True, cmp_rules=in_frames)
+	assert hit is not None
+	assert hit.frame_url == "about:srcdoc"
+	assert hit.bounding_box.width == 600  # the iframe's box

@@ -86,6 +86,8 @@ async def test_scan_finds_the_banner(browser: Browser, site_url: str, settings: 
 	sums = (record.scan_dir / "SHA256SUMS").read_text(encoding="utf-8")
 	assert "screenshots/04_banner.png" in sums  # the banner screenshot is sealed with the rest
 	assert "accessibility/01_page.yaml" in sums
+	manifest = json.loads((record.scan_dir / "manifest.json").read_text(encoding="utf-8"))
+	assert manifest["cmp_rules"] == "autoconsent v18.9.0"
 
 
 @pytest.mark.browser

@@ -1,0 +1,216 @@
+# The JavaScript the banner search runs in the page (`banner_detector.py`). Each script only reads the page.
+
+# Shared by every script below. On the screen = rendered, not hidden, not transparent, has a size, inside the viewport;
+# otherwise the reason it is not (`HiddenReason`, for N2).
+ON_SCREEN_JS = """
+	const hiddenReason = (element) => {
+		if (!element.checkVisibility()) return "not_rendered";
+		if (!element.checkVisibility({ visibilityProperty: true })) return "invisible";
+		if (!element.checkVisibility({ opacityProperty: true })) return "transparent";
+		const box = element.getBoundingClientRect();
+		if (box.width === 0 || box.height === 0) return "zero_size";
+		const inside = box.right > 0 && box.bottom > 0 && box.left < window.innerWidth && box.top < window.innerHeight;
+		return inside ? null : "off_screen";
+	};
+	// innerText is empty for text that is not shown (visibility hidden): then the plain text of the page code
+	const readText = (element) => (element.innerText || "").trim() || (element.textContent || "").trim();
+	const describe = (element, textChars) => {
+		const id = element.id ? `#${element.id}` : "";
+		const classes = [...element.classList].slice(0, 3).map((name) => `.${name}`).join("");
+		const box = element.getBoundingClientRect();
+		return {
+			element: element.tagName.toLowerCase() + id + classes,
+			text: readText(element).slice(0, textChars),
+			box: { x: box.x, y: box.y, width: box.width, height: box.height },
+			hidden: hiddenReason(element),
+		};
+	};
+"""
+
+# One element found by a selector: its description, with `hidden` null when it is on the screen.
+READ_ELEMENT_JS = "(element, textChars) => {" + ON_SCREEN_JS + "return describe(element, textChars); }"
+
+# The innermost floating element (fixed, sticky, layered, or a dialog) with topic words and an answer button, also
+# inside open shadow roots; innermost, so a full-page wrapper never counts as the banner. `wholeDocument`: in an
+# iframe the banner often is the whole document, so its body counts too. `wantHidden` (N2): only elements that are
+# not on the screen count, instead of only those that are.
+KEYWORD_SEARCH_JS = (
+	"(args) => {"
+	+ ON_SCREEN_JS
+	+ """
+	const topic = new RegExp(args.topic, "i");
+	const answer = new RegExp(args.answer, "i");
+	const controls = "button, a, [role=button], input[type=button], input[type=submit]";
+	// a banner on the screen is judged by the text it shows; a hidden one (N2) by the text in its page code
+	const textOf = (element) => (args.wantHidden ? readText(element) : element.innerText || "");
+	const isFloating = (element, style) => style.position === "fixed" || style.position === "sticky"
+		|| (style.position === "absolute" && parseInt(style.zIndex, 10) >= 10)
+		|| element.tagName === "DIALOG" || ["dialog", "alertdialog"].includes(element.getAttribute("role"));
+	const hasAnswer = (element) => [...element.querySelectorAll(controls)]
+		.some((control) => answer.test(textOf(control) || control.value || ""));
+	const isBanner = (element) => topic.test(textOf(element)) && hasAnswer(element);
+	const found = [];
+	const visit = (root) => {
+		for (const element of root.querySelectorAll("*")) {
+			if (element.shadowRoot) visit(element.shadowRoot);
+			const shown = hiddenReason(element) === null;
+			if (isFloating(element, getComputedStyle(element)) && shown !== args.wantHidden && isBanner(element)) {
+				found.push(element);
+			}
+		}
+	};
+	visit(document);
+	if (found.length === 0 && args.wholeDocument && document.body && isBanner(document.body)) found.push(document.body);
+	const inner = found.filter((element) => !found.some((other) => other !== element && element.contains(other)));
+	return inner.length ? describe(inner[0], args.textChars) : null;
+}"""
+)
+
+
+# Deep search (node 6, phase 2): a banner that sits in the page flow instead of floating over it, e.g. a bar at the
+# top. Starts from each consent button on the screen (page and open shadow roots) and climbs to the nearest parent
+# whose text has a topic word; that parent counts if it is on the screen, at most `maxShare` of the viewport and at
+# most `maxTextChars` long, so a page section or the whole page never counts. Climbing from the buttons keeps it
+# cheap on big pages (no text read for every element).
+DEEP_SEARCH_JS = (
+	"(args) => {"
+	+ ON_SCREEN_JS
+	+ """
+	const topic = new RegExp(args.topic, "i");
+	const answer = new RegExp(args.answer, "i");
+	const controls = "button, a, [role=button], input[type=button], input[type=submit]";
+	const viewArea = window.innerWidth * window.innerHeight;
+	const parentOf = (node) => {
+		if (node.parentElement) return node.parentElement;
+		const root = node.getRootNode();
+		return root instanceof ShadowRoot ? root.host : null;
+	};
+	const bannerAround = (control) => {
+		for (let node = parentOf(control); node && node !== document.documentElement; node = parentOf(node)) {
+			const text = node.innerText || "";
+			if (text.length > args.maxTextChars) return null;
+			if (!topic.test(text)) continue;
+			const box = node.getBoundingClientRect();
+			const small = box.width * box.height <= args.maxShare * viewArea;
+			return hiddenReason(node) === null && small ? node : null;
+		}
+		return null;
+	};
+	const roots = [document];
+	for (let index = 0; index < roots.length; index++) {
+		for (const element of roots[index].querySelectorAll("*")) {
+			if (element.shadowRoot) roots.push(element.shadowRoot);
+		}
+	}
+	for (const root of roots) {
+		for (const control of root.querySelectorAll(controls)) {
+			if (hiddenReason(control) !== null || !answer.test(control.innerText || control.value || "")) continue;
+			const banner = bannerAround(control);
+			if (banner) return describe(banner, args.textChars);
+		}
+	}
+	return null;
+}"""
+)
+
+# autoconsent rules (node 6 step 1), checked the way autoconsent checks them (lib/cmps/base.ts, lib/dom-actions.ts at
+# the pinned commit), but only read: a rule counts when its `detectCmp` steps and then its `detectPopup` steps pass
+# (a failed step ends the rule unless it is `optional`). Waiting steps are checked at once (the search polls anyway);
+# `eval` steps need autoconsent's own scripts, which are not run, so they fail; any other step is unknown and fails,
+# as in autoconsent. A selector array is a chain through shadow roots and same-origin iframes. The element recorded is
+# the first one on the screen named by the rule's popup check (then its other selectors); a rule whose elements are
+# all off the screen does not count, so a hit always means a banner on the screen.
+CMP_RULES_JS = (
+	"(args) => {"
+	+ ON_SCREEN_JS
+	+ r"""
+	const queryOne = (selector, parent) => {
+		if (selector.startsWith("xpath/")) {
+			const snapshot = XPathResult.ORDERED_NODE_SNAPSHOT_TYPE;
+			const found = document.evaluate(selector.slice(6), parent, null, snapshot, null);
+			return Array.from({ length: found.snapshotLength }, (_, index) => found.snapshotItem(index));
+		}
+		if (/^(aria|text|pierce)\//.test(selector)) return [];
+		if (parent.shadowRoot) return [...parent.shadowRoot.querySelectorAll(selector)];
+		if (parent.contentDocument && parent.contentDocument.querySelectorAll) {
+			return [...parent.contentDocument.querySelectorAll(selector)];
+		}
+		return [...parent.querySelectorAll(selector)];
+	};
+	const select = (selector) => {
+		if (typeof selector === "string") return queryOne(selector, document);
+		let parent = document;
+		let matches = [];
+		for (const part of selector) {
+			matches = queryOne(part, parent);
+			if (matches.length === 0) return [];
+			parent = matches[0];
+		}
+		return matches;
+	};
+	// autoconsent's own idea of visible (lib/utils.ts isElementVisible)
+	const ruleVisible = (element) => element.offsetParent !== null
+		|| (getComputedStyle(element).position === "fixed" && getComputedStyle(element).display !== "none");
+	const visibleCheck = (selector, check) => {
+		const results = select(selector).map(ruleVisible);
+		if (check === "none") return results.every((result) => !result);
+		if (results.length === 0) return false;
+		return check === "any" ? results.some(Boolean) : results.every(Boolean);
+	};
+	const runSteps = (steps) => steps.every((step) => evaluate(step) || step.optional);
+	const evaluate = (step) => {
+		if (step.eval) return false;
+		const results = [];
+		if (step.exists) results.push(select(step.exists).length > 0);
+		if (step.visible) results.push(visibleCheck(step.visible, step.check || "all"));
+		if (step.waitFor) results.push(select(step.waitFor).length > 0);
+		if (step.waitForVisible) results.push(visibleCheck(step.waitForVisible, step.check || "any"));
+		if (step.wait) results.push(true);
+		if (step.cookieContains) results.push(document.cookie.includes(step.cookieContains));
+		if (step.if) {
+			if ((!step.if.exists && !step.if.visible) || !step.then) return false;
+			const branch = evaluate(step.if) ? step.then : step.else;
+			results.push(branch ? runSteps(branch) : true);
+		}
+		if (step.any) results.push(step.any.some((inner) => evaluate(inner)));
+		if (results.length === 0) return false;
+		const passed = results.every(Boolean);
+		return step.negated ? !passed : passed;
+	};
+	const namedSelectors = (steps, keys, out) => {
+		for (const step of steps || []) {
+			if (step.negated) continue;
+			for (const key of keys) if (step[key]) out.push(step[key]);
+			namedSelectors(step.any, keys, out);
+			namedSelectors(step.then, keys, out);
+		}
+		return out;
+	};
+	const bannerOf = (rule) => {
+		const shown = ["visible", "waitForVisible"];
+		const present = ["exists", "waitFor"];
+		const selectors = namedSelectors(rule.detectPopup, shown, []);
+		namedSelectors(rule.detectPopup, present, selectors);
+		namedSelectors(rule.detectCmp, [...shown, ...present], selectors);
+		for (const selector of selectors) {
+			const element = select(selector).find((candidate) => hiddenReason(candidate) === null);
+			if (element) return { selector: typeof selector === "string" ? selector : selector.join(" >> "), element };
+		}
+		return null;
+	};
+	for (const rule of args.rules) {
+		try {
+			const pattern = rule.runContext && rule.runContext.urlPattern;
+			if (pattern && !window.location.href.match(pattern)) continue;
+			if (!rule.detectCmp || !rule.detectPopup) continue;
+			if (!runSteps(rule.detectCmp) || !runSteps(rule.detectPopup)) continue;
+			const banner = bannerOf(rule);
+			if (!banner) continue;
+			return { rule: rule.name, selector: banner.selector, ...describe(banner.element, args.textChars) };
+		} catch (error) {
+			// a selector or pattern this browser can't read: the rule does not count
+		}
+	}
+	return null;
+}"""
+)

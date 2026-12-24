@@ -11,6 +11,7 @@ from dotenv import load_dotenv
 from pydantic import ValidationError
 
 from webcomply.browser import BrowserUnavailableError, open_browser
+from webcomply.cmp_rules import CmpRulesError
 from webcomply.config import CaptchaMode, ScannerSetup, WebComplySettings
 from webcomply.gate_llm import create_gate_agent, ping_gate_model
 from webcomply.human_captcha import CaptchaPrompter
@@ -103,8 +104,8 @@ def build_setup(
 	no_ai: bool = False,
 	captcha: CaptchaMode | None = None,
 ) -> ScannerSetup:
-	"""Settings from env / `.env`, with the command-line options on top, and the gate's LLM agent unless AI is off.
-	Exits with a message if a value is invalid."""
+	"""Settings from env / `.env`, with the command-line options on top, the gate's LLM agent unless AI is off, and the
+	autoconsent rules. Exits with a message if a value is invalid or the rules don't match their approved hash."""
 	overrides: dict[str, Any] = {}
 	if no_ai:
 		overrides["use_ai"] = False
@@ -124,7 +125,11 @@ def build_setup(
 			typer.echo(f"Invalid setting {name}: {problem['msg']}", err=True)
 		raise typer.Exit(code=2) from error
 	gate_agent = create_gate_agent(settings.gate_model) if settings.use_ai else None
-	return ScannerSetup(settings=settings, gate_agent=gate_agent)
+	try:
+		return ScannerSetup(settings=settings, gate_agent=gate_agent)
+	except CmpRulesError as error:
+		typer.echo(f"Cannot start: {error}", err=True)
+		raise typer.Exit(code=2) from error
 
 
 async def probe_ai(setup: ScannerSetup) -> ScannerSetup:

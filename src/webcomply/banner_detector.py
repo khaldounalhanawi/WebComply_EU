@@ -1,13 +1,17 @@
 import asyncio
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any, NamedTuple
 
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Frame, Page
 
+from webcomply.banner_scripts import CMP_RULES_JS, DEEP_SEARCH_JS, KEYWORD_SEARCH_JS, READ_ELEMENT_JS
+from webcomply.cmp_rules import CmpRules
 from webcomply.config import WebComplySettings
 from webcomply.records import AccessibilityFile, BannerHit, BannerSearch, BoundingBox
 from webcomply.snapshot import take_screenshot
@@ -60,118 +64,6 @@ QUICK_PHASE_S = 5.0  # node 5's part of the wait; the rest of `banner_long_wait_
 POLL_INTERVAL_S = 0.5  # the quick check runs again this often
 ACCESSIBILITY_TIMEOUT_S = 5.0  # per frame: a frame that can't give its tree in time is passed over
 
-# Shared by both scripts. On the screen = rendered, not hidden, not transparent, has a size, inside the viewport;
-# otherwise the reason it is not (`HiddenReason`, for N2).
-ON_SCREEN_JS = """
-	const hiddenReason = (element) => {
-		if (!element.checkVisibility()) return "not_rendered";
-		if (!element.checkVisibility({ visibilityProperty: true })) return "invisible";
-		if (!element.checkVisibility({ opacityProperty: true })) return "transparent";
-		const box = element.getBoundingClientRect();
-		if (box.width === 0 || box.height === 0) return "zero_size";
-		const inside = box.right > 0 && box.bottom > 0 && box.left < window.innerWidth && box.top < window.innerHeight;
-		return inside ? null : "off_screen";
-	};
-	// innerText is empty for text that is not shown (visibility hidden): then the plain text of the page code
-	const readText = (element) => (element.innerText || "").trim() || (element.textContent || "").trim();
-	const describe = (element, textChars) => {
-		const id = element.id ? `#${element.id}` : "";
-		const classes = [...element.classList].slice(0, 3).map((name) => `.${name}`).join("");
-		const box = element.getBoundingClientRect();
-		return {
-			element: element.tagName.toLowerCase() + id + classes,
-			text: readText(element).slice(0, textChars),
-			box: { x: box.x, y: box.y, width: box.width, height: box.height },
-			hidden: hiddenReason(element),
-		};
-	};
-"""
-
-# One element found by a selector: its description, with `hidden` null when it is on the screen.
-READ_ELEMENT_JS = "(element, textChars) => {" + ON_SCREEN_JS + "return describe(element, textChars); }"
-
-# The innermost floating element (fixed, sticky, layered, or a dialog) with topic words and an answer button, also
-# inside open shadow roots; innermost, so a full-page wrapper never counts as the banner. `wholeDocument`: in an
-# iframe the banner often is the whole document, so its body counts too. `wantHidden` (N2): only elements that are
-# not on the screen count, instead of only those that are.
-KEYWORD_SEARCH_JS = (
-	"(args) => {"
-	+ ON_SCREEN_JS
-	+ """
-	const topic = new RegExp(args.topic, "i");
-	const answer = new RegExp(args.answer, "i");
-	const controls = "button, a, [role=button], input[type=button], input[type=submit]";
-	// a banner on the screen is judged by the text it shows; a hidden one (N2) by the text in its page code
-	const textOf = (element) => (args.wantHidden ? readText(element) : element.innerText || "");
-	const isFloating = (element, style) => style.position === "fixed" || style.position === "sticky"
-		|| (style.position === "absolute" && parseInt(style.zIndex, 10) >= 10)
-		|| element.tagName === "DIALOG" || ["dialog", "alertdialog"].includes(element.getAttribute("role"));
-	const hasAnswer = (element) => [...element.querySelectorAll(controls)]
-		.some((control) => answer.test(textOf(control) || control.value || ""));
-	const isBanner = (element) => topic.test(textOf(element)) && hasAnswer(element);
-	const found = [];
-	const visit = (root) => {
-		for (const element of root.querySelectorAll("*")) {
-			if (element.shadowRoot) visit(element.shadowRoot);
-			const shown = hiddenReason(element) === null;
-			if (isFloating(element, getComputedStyle(element)) && shown !== args.wantHidden && isBanner(element)) {
-				found.push(element);
-			}
-		}
-	};
-	visit(document);
-	if (found.length === 0 && args.wholeDocument && document.body && isBanner(document.body)) found.push(document.body);
-	const inner = found.filter((element) => !found.some((other) => other !== element && element.contains(other)));
-	return inner.length ? describe(inner[0], args.textChars) : null;
-}"""
-)
-
-
-# Deep search (node 6, phase 2): a banner that sits in the page flow instead of floating over it, e.g. a bar at the
-# top. Starts from each consent button on the screen (page and open shadow roots) and climbs to the nearest parent
-# whose text has a topic word; that parent counts if it is on the screen, at most `maxShare` of the viewport and at
-# most `maxTextChars` long, so a page section or the whole page never counts. Climbing from the buttons keeps it
-# cheap on big pages (no text read for every element).
-DEEP_SEARCH_JS = (
-	"(args) => {"
-	+ ON_SCREEN_JS
-	+ """
-	const topic = new RegExp(args.topic, "i");
-	const answer = new RegExp(args.answer, "i");
-	const controls = "button, a, [role=button], input[type=button], input[type=submit]";
-	const viewArea = window.innerWidth * window.innerHeight;
-	const parentOf = (node) => {
-		if (node.parentElement) return node.parentElement;
-		const root = node.getRootNode();
-		return root instanceof ShadowRoot ? root.host : null;
-	};
-	const bannerAround = (control) => {
-		for (let node = parentOf(control); node && node !== document.documentElement; node = parentOf(node)) {
-			const text = node.innerText || "";
-			if (text.length > args.maxTextChars) return null;
-			if (!topic.test(text)) continue;
-			const box = node.getBoundingClientRect();
-			const small = box.width * box.height <= args.maxShare * viewArea;
-			return hiddenReason(node) === null && small ? node : null;
-		}
-		return null;
-	};
-	const roots = [document];
-	for (let index = 0; index < roots.length; index++) {
-		for (const element of roots[index].querySelectorAll("*")) {
-			if (element.shadowRoot) roots.push(element.shadowRoot);
-		}
-	}
-	for (const root of roots) {
-		for (const control of root.querySelectorAll(controls)) {
-			if (hiddenReason(control) !== null || !answer.test(control.innerText || control.value || "")) continue;
-			const banner = bannerAround(control);
-			if (banner) return describe(banner, args.textChars);
-		}
-	}
-	return null;
-}"""
-)
 DEEP_MAX_SHARE = 0.6  # a banner in the page flow covers at most 60% of the viewport
 DEEP_MAX_TEXT_CHARS = 3000  # and has at most this much text
 
@@ -214,30 +106,32 @@ async def search_frame(frame: Frame, whole_document: bool, want_hidden: bool = F
 	return await frame.evaluate(KEYWORD_SEARCH_JS, args)
 
 
+async def read_iframe_box(frame: Frame) -> dict[str, float] | None:
+	"""The box of the iframe element that holds `frame`, when that iframe is on the screen; else None."""
+	frame_element = await frame.frame_element()
+	frame_box = await frame_element.evaluate(READ_ELEMENT_JS, 0)
+	return frame_box["box"] if frame_box["hidden"] is None else None
+
+
 async def find_in_iframe(frame: Frame) -> BannerHit | None:
 	"""Keyword hit inside one iframe, when the iframe itself is on the screen; its box stands for the banner's."""
 	found = await search_frame(frame, whole_document=True)
 	if found is None:
 		return None
-	frame_element = await frame.frame_element()
-	frame_box = await frame_element.evaluate(READ_ELEMENT_JS, 0)
-	if frame_box["hidden"] is not None:
+	found["box"] = await read_iframe_box(frame)
+	if found["box"] is None:
 		return None
-	found["box"] = frame_box["box"]
 	return build_hit(found, method="keywords", frame_url=frame.url)
 
 
-async def find_by_keywords(page: Page) -> BannerHit | None:
-	"""A banner by its words: first in the page itself, then in each iframe. A frame that can't be read (gone, or
-	navigating) is passed over."""
-	found = await search_frame(page.main_frame, whole_document=False)
-	if found is not None:
-		return build_hit(found, method="keywords")
+async def search_iframes(page: Page, look: Callable[[Frame], Awaitable[BannerHit | None]]) -> BannerHit | None:
+	"""Run `look` in each iframe until one finds a banner. A frame that can't be read (gone, or navigating) is
+	passed over."""
 	for frame in page.frames:
 		if frame == page.main_frame or frame.is_detached():
 			continue
 		try:
-			hit = await find_in_iframe(frame)
+			hit = await look(frame)
 		except PlaywrightError as error:
 			log.debug("could not search frame %s: %s", frame.url, error.message)
 			continue
@@ -246,8 +140,46 @@ async def find_by_keywords(page: Page) -> BannerHit | None:
 	return None
 
 
+async def find_by_keywords(page: Page) -> BannerHit | None:
+	"""A banner by its words: first in the page itself, then in each iframe."""
+	found = await search_frame(page.main_frame, whole_document=False)
+	if found is not None:
+		return build_hit(found, method="keywords")
+	return await search_iframes(page, find_in_iframe)
+
+
+async def find_rule_in_iframe(frame: Frame, rules: list[dict[str, Any]]) -> BannerHit | None:
+	"""An autoconsent frame rule's banner inside one iframe, when the iframe is on the screen; its box is recorded."""
+	found = await frame.evaluate(CMP_RULES_JS, {"rules": rules, "textChars": TEXT_CHARS})
+	if found is None:
+		return None
+	found["box"] = await read_iframe_box(frame)
+	if found["box"] is None:
+		return None
+	return build_hit(
+		found,
+		method="cmp_rule",
+		found_by="cmp_rules",
+		cmp=found["rule"],
+		selector=found["selector"],
+		frame_url=frame.url,
+	)
+
+
+async def find_by_cmp_rules(page: Page, cmp_rules: CmpRules) -> BannerHit | None:
+	"""Node 6 step 1: the first autoconsent rule whose banner is on the screen, in the page, then in each iframe
+	(only the rules meant for iframes)."""
+	args = {"rules": cmp_rules.page_rules, "textChars": TEXT_CHARS}
+	found = await page.main_frame.evaluate(CMP_RULES_JS, args)
+	if found is not None:
+		return build_hit(found, method="cmp_rule", found_by="cmp_rules", cmp=found["rule"], selector=found["selector"])
+	look = partial(find_rule_in_iframe, rules=cmp_rules.frame_rules)
+	return await search_iframes(page, look)
+
+
 async def find_by_deep_search(page: Page) -> BannerHit | None:
-	"""Node 6 step 2: a banner in the page flow (see `DEEP_SEARCH_JS`), in the page and its open shadow roots."""
+	"""Node 6 step 2: a banner in the page flow (see `DEEP_SEARCH_JS` in `banner_scripts.py`), in the page and its
+	open shadow roots."""
 	args = {
 		"topic": TOPIC_WORDS,
 		"answer": ANSWER_WORDS,
@@ -261,14 +193,16 @@ async def find_by_deep_search(page: Page) -> BannerHit | None:
 	return build_hit(found, method="keywords", found_by="deep_search")
 
 
-async def find_banner(page: Page, deep: bool = False) -> BannerHit | None:
+async def find_banner(page: Page, deep: bool = False, cmp_rules: CmpRules | None = None) -> BannerHit | None:
 	"""One check: known consent tools first, then cookie words with a consent button on a floating element; `deep`
-	adds the heavier steps of node 6 (deep search). A check that fails while the page is still open (it was
-	navigating) counts as nothing found; a closed page raises."""
+	adds the heavier steps of node 6 (autoconsent rules, then the deep search). A check that fails while the page is
+	still open (it was navigating) counts as nothing found; a closed page raises."""
 	try:
 		hit = await find_by_selectors(page)
 		if hit is None:
 			hit = await find_by_keywords(page)
+		if hit is None and deep and cmp_rules is not None:
+			hit = await find_by_cmp_rules(page, cmp_rules)
 		if hit is None and deep:
 			hit = await find_by_deep_search(page)
 	except PlaywrightError as error:
@@ -279,7 +213,9 @@ async def find_banner(page: Page, deep: bool = False) -> BannerHit | None:
 	return hit
 
 
-async def wait_for_banner(page: Page, search: BannerSearch, long_wait_s: float) -> None:
+async def wait_for_banner(
+	page: Page, search: BannerSearch, long_wait_s: float, cmp_rules: CmpRules | None = None
+) -> None:
 	"""Repeat the quick check every 0.5 s until a banner is on the screen or `long_wait_s` has passed. The heavy
 	steps (node 6) join twice: at the first check of the long phase and at the last check, never in every round.
 	Notes the hit, how many seconds after the start its check began, and the phase: quick (node 5) or long."""
@@ -289,7 +225,7 @@ async def wait_for_banner(page: Page, search: BannerSearch, long_wait_s: float) 
 		check_started_s = time.monotonic() - start
 		last_check = check_started_s + POLL_INTERVAL_S > long_wait_s
 		deep = last_check or (check_started_s >= QUICK_PHASE_S and not deep_searched)
-		hit = await find_banner(page, deep)
+		hit = await find_banner(page, deep, cmp_rules)
 		deep_searched = deep_searched or deep
 		if hit is not None:
 			search.hit = hit
@@ -345,13 +281,16 @@ async def record_banner_page(page: Page, search: BannerSearch, scan_dir: Path, t
 	search.accessibility_files = await save_accessibility(page, scan_dir)
 
 
-async def search_banner(page: Page, scan_dir: Path, settings: WebComplySettings) -> BannerSearch:
-	"""Nodes 5–6: look for a consent banner on the screen, again every 0.5 s for up to `banner_long_wait_s`. When
-	one is found, the screen is kept as `screenshots/04_banner.png`; when none is, a hidden one is looked for (N2).
-	The accessibility tree is kept either way."""
-	search = BannerSearch(started_at=datetime.now(UTC))
+async def search_banner(
+	page: Page, scan_dir: Path, settings: WebComplySettings, cmp_rules: CmpRules | None = None
+) -> BannerSearch:
+	"""Nodes 5–6: look for a consent banner on the screen, again every 0.5 s for up to `banner_long_wait_s`, with
+	the autoconsent rules (`cmp_rules`; None: left out) among the heavy steps. When one is found, the screen is kept
+	as `screenshots/04_banner.png`; when none is, a hidden one is looked for (N2). The accessibility tree is kept
+	either way."""
+	search = BannerSearch(started_at=datetime.now(UTC), cmp_rules=cmp_rules.label if cmp_rules else None)
 	try:
-		await wait_for_banner(page, search, settings.banner_long_wait_s)
+		await wait_for_banner(page, search, settings.banner_long_wait_s, cmp_rules)
 		await record_banner_page(page, search, scan_dir, settings.timeout_s)
 	except PlaywrightError as error:
 		search.error = error.message
@@ -375,7 +314,7 @@ def log_banner(search: BannerSearch, long_wait_s: float) -> None:
 		return
 	when = f"after {search.found_after_s:g}s, {search.phase} phase"
 	finder = hit.found_by.replace("_", " ")
-	if hit.method == "cmp_selector":
+	if hit.method in ("cmp_selector", "cmp_rule"):
 		log.info("banner found by %s %s: %s (%s)", finder, when, hit.cmp, hit.selector)
 	else:
 		where = f" in iframe {hit.frame_url}" if hit.frame_url else ""

@@ -9,7 +9,7 @@ import pytest
 
 from webcomply.config import WebComplySettings
 from webcomply.evidence import list_sealed_files, seal_scan_folder
-from webcomply.records import FirstLook, GateResult, LlmCallRecord, ScanRecord
+from webcomply.records import BannerSearch, FirstLook, GateResult, LlmCallRecord, ScanRecord
 
 
 def make_record(scan_dir: Path) -> ScanRecord:
@@ -82,6 +82,15 @@ def test_manifest_records_the_conditions(tmp_path: Path) -> None:
 	assert "scans_dir" not in manifest["settings"]  # only settings that shape what the scan sees
 	assert manifest["llm_steps"] == [{"step": "gate V5", "model": "test:model", "prompt_hash": "abc"}]
 	assert manifest["human_assisted"] is False
+	assert manifest["cmp_rules"] is None  # this record has no banner search
+
+
+def test_manifest_names_the_cookie_rules(tmp_path: Path) -> None:
+	record = make_record(tmp_path / "scan")
+	record.banner = BannerSearch(started_at=datetime.now(UTC), cmp_rules="autoconsent v18.9.0")
+	seal_scan_folder(record, WebComplySettings(), "145.0.1")
+	manifest = json.loads((record.scan_dir / "manifest.json").read_text(encoding="utf-8"))
+	assert manifest["cmp_rules"] == "autoconsent v18.9.0"
 
 
 def test_folder_is_sealed_only_once(tmp_path: Path) -> None:

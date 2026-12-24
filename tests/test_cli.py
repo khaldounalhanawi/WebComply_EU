@@ -90,6 +90,14 @@ def test_bad_setting_in_environment_is_reported(tmp_path: Path, monkeypatch: pyt
 	assert "Invalid setting traffic_wait_s" in result.output
 
 
+def test_changed_cookie_rules_stop_the_start(tmp_path: Path, site_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+	monkeypatch.setattr("webcomply.cmp_rules.files", lambda package: tmp_path)  # a package without the rules
+	result = runner.invoke(app, ["scan", f"{site_url}/ok.html", "--out", str(tmp_path), "--no-ai"])
+	assert result.exit_code == 2
+	assert "Cannot start: the autoconsent rules can't be read" in result.output
+	assert not list(tmp_path.glob("*_*"))  # nothing was scanned
+
+
 def test_missing_chromium_exits_with_hint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 	monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path / "no-browsers"))
 	result = runner.invoke(app, ["scan", "example.com", "--out", str(tmp_path / "scans"), "--headless"])
