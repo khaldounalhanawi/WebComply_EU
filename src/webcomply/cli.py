@@ -21,6 +21,7 @@ from webcomply.logging_setup import setup_logging
 from webcomply.pipeline import scan_batch
 from webcomply.records import ScanRecord
 from webcomply.run_index import RejectedLine
+from webcomply.telemetry import start_traces
 from webcomply.urls import clean_url, read_url_file
 from webcomply.vision_llm import create_vision_agent
 
@@ -231,10 +232,12 @@ def show_important_notes(records: list[ScanRecord]) -> None:
 
 @app.callback()
 def configure(verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Show debug output.")] = False) -> None:
-	"""Set up logging and load `.env` into the environment before any command runs. pydantic-settings reads `.env`
-	itself, but provider keys (ANTHROPIC_API_KEY, ...) are read by Pydantic AI from the environment only."""
+	"""Set up logging, load `.env` into the environment and start LLM traces (if an OTLP endpoint is set) before any
+	command runs. pydantic-settings reads `.env` itself, but provider keys (ANTHROPIC_API_KEY, ...) and the
+	OpenTelemetry variables are read from the environment only."""
 	setup_logging(verbose)
 	load_dotenv(".env")  # never overrides variables that are already set
+	start_traces()
 
 
 @app.command("scan")

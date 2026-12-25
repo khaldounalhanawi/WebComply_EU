@@ -100,7 +100,7 @@ Each LLM step records what it was given and what it said. For the gate this is `
 - **Only page text leaves the machine**: no cookies, cookie values, request addresses or screenshots go to the gate's model. Cookie values stay in the local scan folder. *Built (gate).* The vision check sends one screenshot and the accessibility tree to its model. *Built.*
 - **A local model** (`ollama:…`) keeps everything on the machine.
 - **Tests never call a provider.** Real model requests are blocked in the test suite; LLM steps are tested with Pydantic AI's stand-in models (`TestModel`, `FunctionModel`). CI needs no keys. *Built.*
-- **Telemetry**: token use is recorded locally only (scan record and run index). *Built.* OpenTelemetry traces will be opt-in: sent only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, to the tool the user chose, with prompts and answers but never images. *Planned.*
+- **Telemetry**: token use is always recorded locally (scan record and run index). OpenTelemetry traces of every LLM call are opt-in: sent only when `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) is set, to the tool the user chose, which may be outside the machine. They carry the prompts and answers (page text from the scanned sites, which already goes to the LLM provider), never images (`include_binary_content=False`). `OTEL_SDK_DISABLED=true` turns them off; tests always run with it. *Built.*
 
 ## Rules for every new LLM step
 

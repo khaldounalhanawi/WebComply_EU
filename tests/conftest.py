@@ -23,8 +23,10 @@ models.ALLOW_MODEL_REQUESTS = False  # tests never call a real LLM provider; Tes
 
 @pytest.fixture(autouse=True)
 def test_run_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
-	"""CLI runs in tests skip the LLM (no key here; tests of the AI path set it back on) and the banner wait."""
+	"""CLI runs in tests skip the LLM (no key here; tests of the AI path set it back on), the banner wait and LLM
+	traces (even when `.env` sets an OTLP endpoint)."""
 	monkeypatch.setenv("WEBCOMPLY_USE_AI", "false")
+	monkeypatch.setenv("OTEL_SDK_DISABLED", "true")
 	monkeypatch.setenv("WEBCOMPLY_BANNER_LONG_WAIT_S", "0")  # one banner look: pages without a banner don't wait 10 s
 
 

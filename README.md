@@ -170,3 +170,37 @@ Settings come from environment variables or a `.env` file in the project folder.
 | `ANTHROPIC_API_KEY` (or your provider's key variable) | — | key for the gate model |
 
 Command-line options override these values.
+
+### LLM traces (optional)
+
+Every run records its AI use locally: each call's prompt, answer and tokens in `scan_record.json`, and the totals in the run index. To watch the calls in a telemetry tool as well, set the standard OpenTelemetry variables, in the environment or in `.env`:
+
+```bash
+OTEL_EXPORTER_OTLP_ENDPOINT=https://your-otel-tool.example
+OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer your-token   # if your tool needs a key
+# OTEL_SDK_DISABLED=true                                      # pause traces without deleting the lines above
+```
+
+WebComply then sends a trace of every LLM call (gate, vision check, startup check) in OpenTelemetry format (OTLP over HTTP), so any OTel tool can show it: Jaeger, Phoenix, Logfire, Langfuse, Grafana, Datadog, … At the start of a run the terminal says where traces go (`LLM traces are sent to …`). Traces include the prompts and answers, which hold text from the scanned pages; screenshots are never sent. Without an endpoint nothing is sent.
+
+Traces are sent in batches, and the last ones when the run ends. If the tool can't be reached, a few export warnings appear after `Scan saved to …`; the scan and its records are not affected.
+
+#### Watching traces locally with Jaeger
+
+[`otel/compose.yaml`](otel/compose.yaml) runs [Jaeger](https://www.jaegertracing.io/) on your machine (needs Docker), reachable from your computer only:
+
+1. Start it:
+
+   ```bash
+   docker compose -f otel/compose.yaml up -d
+   ```
+
+2. Point WebComply at it in `.env`. Use `http://`, not `https://`: the local Jaeger has no TLS, and `https://` fails with `SSL: WRONG_VERSION_NUMBER`.
+
+   ```bash
+   OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+   ```
+
+3. Run a scan as usual (`uv run webcomply scan example.com`).
+4. Open <http://localhost:16686>, pick the service `webcomply` and click *Find Traces*. Each LLM call is one trace: `invoke_agent` with a `chat <model>` span inside. Its tags hold the model, the tokens, and the prompt and answer.
+5. Stop it when you're done: `docker compose -f otel/compose.yaml down`. Jaeger keeps traces in memory only, so stopping it deletes them; the scan folders and run index keep the full record.

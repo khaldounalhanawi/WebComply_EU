@@ -8,6 +8,8 @@ authors = [
 ]
 requires-python = ">=3.13"
 dependencies = [
+    "opentelemetry-exporter-otlp-proto-http>=1.46.2",
+    "opentelemetry-sdk>=1.46.2",
     "playwright>=1.66.0",
     "pydantic>=2.14.4",
     "pydantic-ai>=2.83.0",

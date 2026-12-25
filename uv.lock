@@ -2168,6 +2168,8 @@ name = "webcomply"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "opentelemetry-exporter-otlp-proto-http" },
+    { name = "opentelemetry-sdk" },
     { name = "playwright" },
     { name = "pydantic" },
     { name = "pydantic-ai" },
@@ -2189,6 +2191,8 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.46.2" },
+    { name = "opentelemetry-sdk", specifier = ">=1.46.2" },
     { name = "playwright", specifier = ">=1.66.0" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "pydantic-ai", specifier = ">=2.83.0" },
