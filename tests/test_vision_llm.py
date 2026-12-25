@@ -6,10 +6,12 @@ import pytest
 from pydantic_ai.messages import BinaryContent, ModelMessage, ModelRequest, ModelResponse, ToolCallPart, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
+from webcomply.llm import count_run_usage
 from webcomply.records import FirstLook, RequestEntry, VisionAnswer
 from webcomply.vision_llm import (
 	INSTRUCTIONS,
 	PROMPT_HASH,
+	STEP,
 	TREE_BUDGET,
 	VISION_SETTINGS,
 	TreeText,
@@ -377,3 +379,15 @@ async def test_consent_banner_seen_needs_no_tree_hint() -> None:
 	result = await ask_vision_llm(create_vision_agent(answer_with(reply)), make_png(), [tree], make_first_look())
 	assert result.unsure is None
 	assert result.tree_hint is None
+
+
+async def test_usage_counts_rejected_answers_and_goes_into_the_run_totals() -> None:
+	off_screen = {**BANNER_BUTTONS["reject"], "box": {"x": 1300, "y": 900, "width": 160, "height": 40}}
+	reply = {"seen": "a dialog", "verdict": "consent_banner", "reject": off_screen, "short_reason": "banner"}
+	agent = create_vision_agent(answer_with(reply))
+	with count_run_usage() as totals:
+		result = await ask_vision_llm(agent, make_png(), [PAGE_TREE], make_first_look())
+	assert result.answer is None
+	assert result.usage.requests == 2
+	assert result.usage.input_tokens > 0
+	assert [(row.step, row.calls, row.usage.requests) for row in totals] == [(STEP, 1, 2)]

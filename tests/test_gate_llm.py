@@ -3,17 +3,19 @@ from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, Tool
 from pydantic_ai.models.anthropic import AnthropicModelSettings
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
+from pydantic_ai.usage import RequestUsage
 
 from webcomply.gate_llm import (
 	GATE_SETTINGS,
 	INSTRUCTIONS,
 	PROMPT_HASH,
+	STEP,
 	TEXT_BUDGET,
 	ask_gate_llm,
 	build_prompt,
 	create_gate_agent,
 )
-from webcomply.llm import PING_SETTINGS
+from webcomply.llm import PING_SETTINGS, count_run_usage
 from webcomply.records import FirstLook
 
 
@@ -154,3 +156,19 @@ async def test_malformed_answer_counts_as_failure() -> None:
 	llm_call = await ask_gate_llm(create_gate_agent(answer_with("maybe")), make_first_look())
 	assert llm_call.label is None
 	assert llm_call.error is not None
+
+
+async def test_usage_counts_every_attempt_and_goes_into_the_run_totals() -> None:
+	answers = [{"label": "maybe", "short_reason": "bad label"}, {"label": "normal", "short_reason": "ok"}]
+
+	def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+		part = ToolCallPart(info.output_tools[0].name, answers.pop(0))
+		return ModelResponse(parts=[part], usage=RequestUsage(input_tokens=300, output_tokens=20))
+
+	with count_run_usage() as totals:
+		llm_call = await ask_gate_llm(create_gate_agent(FunctionModel(answer)), make_first_look())
+	assert llm_call.label == "normal"
+	assert llm_call.usage.requests == 2
+	assert llm_call.usage.input_tokens == 600
+	assert llm_call.usage.output_tokens == 40
+	assert [(row.step, row.calls, row.usage.requests) for row in totals] == [(STEP, 1, 2)]

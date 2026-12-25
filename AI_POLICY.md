@@ -35,6 +35,7 @@ The models are chosen in settings (`WEBCOMPLY_GATE_MODEL` and `WEBCOMPLY_VISION_
 | **Only unknown cookies** go to the C7 judge; cookies in tracker lists are decided by lookup | C7 | Planned |
 | **Small input for the vision call:** one viewport screenshot plus the accessibility tree (page first, then frames, dialogs first, link addresses removed), cut to 8,000 characters; never HTML. The tree is much shorter than HTML, is what a screen reader sees, and gives the exact button names | Vision check | Built |
 | **Small output for the vision call:** a verdict, up to three buttons and a one-line reason; at most 600 output tokens, a 30 s timeout, no SDK retries | Vision check | Built |
+| **Token use is measured.** Every call records its requests, input and output tokens and seconds, retries and rejected answers included; each run adds them up per step and model (startup check included, so the total matches the provider's bill) in the run index, and prints them at the end | All steps | Built |
 
 ## Getting good answers
 
@@ -89,6 +90,7 @@ Each LLM step records what it was given and what it said. For the gate this is `
 - the exact text sent
 - the label and the reason
 - the error, if there was no answer
+- its usage: requests, input and output tokens, seconds (all attempts)
 
 *Built (gate); the same for every planned LLM step. The vision check also records which accessibility files were sent and how much was cut. Steps that gather facts (gate V5, vision check V6) are sealed with the evidence (node 13); judgment steps (C7, C2 labels, legal agent) are recorded in the judgment files (`result.json`, `findings.json`), which cite the seal hash.*
 
@@ -98,7 +100,7 @@ Each LLM step records what it was given and what it said. For the gate this is `
 - **Only page text leaves the machine**: no cookies, cookie values, request addresses or screenshots go to the gate's model. Cookie values stay in the local scan folder. *Built (gate).* The vision check sends one screenshot and the accessibility tree to its model. *Built.*
 - **A local model** (`ollama:…`) keeps everything on the machine.
 - **Tests never call a provider.** Real model requests are blocked in the test suite; LLM steps are tested with Pydantic AI's stand-in models (`TestModel`, `FunctionModel`). CI needs no keys. *Built.*
-- **Telemetry** is off. If it is ever added, it will be opt-in only.
+- **Telemetry**: token use is recorded locally only (scan record and run index). *Built.* OpenTelemetry traces will be opt-in: sent only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, to the tool the user chose, with prompts and answers but never images. *Planned.*
 
 ## Rules for every new LLM step
 
@@ -107,6 +109,6 @@ Each LLM step records what it was given and what it said. For the gate this is `
 3. A typed Pydantic answer with fixed labels, including an "unclear" option. Temperature 0. Small output limit, a timeout, no SDK retries.
 4. Website content goes between delimiters and is described as untrusted in the instructions.
 5. A failure never breaks the scan: retry once, then mark the result unsure and say why.
-6. Record model, prompt hash, input and answer in the scan record.
+6. Record model, prompt hash, input, answer and usage (`LlmUsage`, through `note_usage`, which also adds it to the run's totals) in the scan record.
 7. Test with stand-in models, including a prompt-injection case.
 8. Update this document.

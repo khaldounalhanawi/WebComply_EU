@@ -2,6 +2,7 @@ import hashlib
 import logging
 import re
 import struct
+import time
 from typing import NamedTuple
 from urllib.parse import urlsplit
 
@@ -9,14 +10,16 @@ from pydantic_ai import Agent
 from pydantic_ai.messages import BinaryContent
 from pydantic_ai.models import Model
 from pydantic_ai.models.anthropic import AnthropicModelSettings
+from pydantic_ai.usage import RunUsage
 
 from webcomply.banner_words import ANSWER_WORDS, TOPIC_WORDS
 from webcomply.gate import SHORT_PAGE_CHARS, looks_real
-from webcomply.llm import DELIMITER, HIDDEN_CHARS, NO_THINKING, describe_llm_error, describe_model
+from webcomply.llm import DELIMITER, HIDDEN_CHARS, NO_THINKING, describe_llm_error, describe_model, note_usage
 from webcomply.records import FirstLook, TreeSent, VisionAnswer, VisionResult, VisionUnsure
 
 log = logging.getLogger(__name__)
 
+STEP = "vision check V6"
 TREE_BUDGET = 8000  # characters of accessibility tree sent, page first, then frames (user)
 REASON_BUDGET = 100
 ATTEMPTS = 2  # one retry, then the scan goes on with "not available"
@@ -191,7 +194,7 @@ def build_vision_prompt(
 	return prompt, sent
 
 
-def find_bad_box(answer: VisionAnswer, size: tuple[int, int]) -> str | None:
+def check_button_boxes(answer: VisionAnswer, size: tuple[int, int]) -> str | None:
 	"""Why a button box can't be right (no size, or off the screenshot); None when all are fine."""
 	width, height = size
 	buttons = {"accept": answer.accept, "reject": answer.reject, "settings": answer.settings}
@@ -218,6 +221,15 @@ def judge_answer(answer: VisionAnswer, first_look: FirstLook, tree_hint: str | N
 	return None
 
 
+def keep_answer(result: VisionResult, answer: VisionAnswer, first_look: FirstLook, tree_hint: str | None) -> None:
+	"""Put a usable answer into `result`, with its reason shortened and whether a human must check it."""
+	reason = " ".join(answer.short_reason.split())
+	result.answer = answer.model_copy(update={"short_reason": reason[:REASON_BUDGET]})
+	result.unsure = judge_answer(result.answer, first_look, tree_hint)
+	if result.answer.verdict == "no_consent_banner":
+		result.tree_hint = tree_hint
+
+
 async def ask_vision_llm(
 	agent: VisionAgent, screenshot: bytes, trees: list[TreeText], first_look: FirstLook
 ) -> VisionResult:
@@ -228,20 +240,20 @@ async def ask_vision_llm(
 	result = VisionResult(model=describe_model(agent), prompt_hash=PROMPT_HASH, prompt=prompt, trees=sent)
 	tree_hint = find_consent_in_trees(trees)
 	image = BinaryContent(data=screenshot, media_type="image/png")
+	usage = RunUsage()
+	started = time.monotonic()
 	for attempt in range(1, ATTEMPTS + 1):
 		try:
-			run = await agent.run([image, prompt])
-		except Exception as error:  # any failure (no key, timeout, rate limit, bad answer): the scan goes on
+			run = await agent.run([image, prompt], usage=usage)
+		except Exception as error:
 			result.error = describe_llm_error(error)
 		else:
-			result.error = find_bad_box(run.output, size)
+			result.error = check_button_boxes(run.output, size)
 			if result.error is None:
-				reason = " ".join(run.output.short_reason.split())
-				result.answer = run.output.model_copy(update={"short_reason": reason[:REASON_BUDGET]})
-				result.unsure = judge_answer(result.answer, first_look, tree_hint)
-				if result.answer.verdict == "no_consent_banner":
-					result.tree_hint = tree_hint
-				return result
+				keep_answer(result, run.output, first_look, tree_hint)
+				break
 		log.warning("vision LLM failed (attempt %d of %d): %s", attempt, ATTEMPTS, result.error)
-	result.unsure = "not_available"
+	if result.answer is None:
+		result.unsure = "not_available"
+	result.usage = note_usage(STEP, result.model, usage, started)
 	return result

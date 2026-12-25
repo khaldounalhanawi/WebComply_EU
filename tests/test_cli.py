@@ -8,7 +8,15 @@ import typer
 from pydantic_ai.models.test import TestModel
 from typer.testing import CliRunner
 
-from webcomply.cli import TerminalPrompter, app, build_setup, find_prompter, probe_ai, show_important_notes
+from webcomply.cli import (
+	TerminalPrompter,
+	app,
+	build_setup,
+	find_prompter,
+	probe_ai,
+	scan_with_browser,
+	show_important_notes,
+)
 from webcomply.config import ScannerSetup, WebComplySettings
 from webcomply.gate_llm import create_gate_agent
 from webcomply.records import FirstLook, ScanRecord
@@ -266,3 +274,17 @@ def test_batch_defers_captcha_sites(tmp_path: Path, site_url: str, monkeypatch: 
 	pending = list(out.glob("pending_captcha_*.txt"))
 	assert len(pending) == 1
 	assert f"{site_url}/challenge" in pending[0].read_text(encoding="utf-8")
+
+
+@pytest.mark.browser
+async def test_run_index_holds_the_llm_usage_with_the_startup_check(site_url: str, settings: WebComplySettings) -> None:
+	setup = ScannerSetup(settings=settings, gate_agent=create_gate_agent(TestModel()))
+	await scan_with_browser([f"{site_url}/ok.html"], setup, [])
+	index_file = next((settings.scans_dir / "runs").glob("*.json"))
+	run = json.loads(index_file.read_text(encoding="utf-8"))
+	assert [(row["step"], row["model"], row["calls"]) for row in run["llm_usage"]] == [
+		("startup check", "test:test", 1),
+		("gate V5", "test:test", 1),
+	]
+	assert run["llm_total"]["requests"] == 2
+	assert run["llm_total"]["input_tokens"] > 0

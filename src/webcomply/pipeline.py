@@ -24,6 +24,7 @@ from webcomply.human_captcha import (
 	wait_after_reload,
 )
 from webcomply.inconclusive import build_inconclusive
+from webcomply.llm import count_run_usage
 from webcomply.loader import load_site, log_first_look
 from webcomply.records import FirstLook, ScanRecord
 from webcomply.run_index import RejectedLine, RunIndex, add_aborted_site, add_site, end_run, start_run
@@ -260,17 +261,18 @@ async def scan_batch(
 	"""Scan clean URLs one after another, pausing `pause_s` between sites; captcha sites are handled at the end
 	(node 3). Writes the run index `scans/runs/<run_id>.json` with the `rejected` lines of the URL file. Returns the
 	records of all sites not aborted."""
-	run = start_run(setup.settings, rejected or [])
-	log.info("run %s: index at %s", run.run_id, run.path)
-	records = []
-	for index, url in enumerate(urls):
-		if index > 0:
-			await pause_between_sites(setup.settings.pause_s)
-		log.info("site %d of %d", index + 1, len(urls))
-		records.append(await scan(url, setup, browser, run))
-	captcha_records = [record for record in records if record.gate is not None and record.gate.status == "captcha"]
-	aborted = set()
-	if captcha_records:
-		aborted = await handle_captcha_sites(captcha_records, setup, browser, prompter, run)
-	end_run(run)
+	with count_run_usage() as llm_usage:
+		run = start_run(setup.settings, rejected or [], llm_usage)
+		log.info("run %s: index at %s", run.run_id, run.path)
+		records = []
+		for index, url in enumerate(urls):
+			if index > 0:
+				await pause_between_sites(setup.settings.pause_s)
+			log.info("site %d of %d", index + 1, len(urls))
+			records.append(await scan(url, setup, browser, run))
+		captcha_records = [record for record in records if record.gate is not None and record.gate.status == "captcha"]
+		aborted = set()
+		if captcha_records:
+			aborted = await handle_captcha_sites(captcha_records, setup, browser, prompter, run)
+		end_run(run)
 	return [record for record in records if record.scan_id not in aborted]

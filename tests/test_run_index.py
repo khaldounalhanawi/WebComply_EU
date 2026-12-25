@@ -1,9 +1,10 @@
 import json
+import logging
 from datetime import UTC, datetime
 from pathlib import Path
 
 from webcomply.config import WebComplySettings
-from webcomply.records import ScanRecord, ScanResult
+from webcomply.records import LlmStepUsage, LlmUsage, ScanRecord, ScanResult
 from webcomply.run_index import RejectedLine, add_aborted_site, add_site, end_run, start_run
 
 
@@ -83,3 +84,25 @@ def test_sites_are_added_as_they_finish(tmp_path: Path) -> None:
 		"seal_hash": None,
 		"folder": None,
 	}
+
+
+def test_llm_usage_added_during_the_run_is_written_with_its_total(tmp_path: Path, caplog) -> None:
+	llm_usage = [LlmStepUsage(step="startup check", model="a:model", calls=1, usage=LlmUsage(requests=1))]
+	run = start_run(WebComplySettings(scans_dir=tmp_path), [], llm_usage)
+	gate_usage = LlmUsage(requests=3, input_tokens=1500, output_tokens=90, duration_s=2.5)
+	llm_usage.append(LlmStepUsage(step="gate V5", model="a:model", calls=2, usage=gate_usage))
+	with caplog.at_level(logging.INFO, logger="webcomply.run_index"):
+		end_run(run)
+	saved = read_index(run.path)
+	assert [row["step"] for row in saved["llm_usage"]] == ["startup check", "gate V5"]
+	assert saved["llm_total"] == {"requests": 4, "input_tokens": 1500, "output_tokens": 90, "duration_s": 2.5}
+	assert "LLM usage, gate V5 (a:model): 2 calls, 3 requests, 1,500 input / 90 output tokens, 2.5s" in caplog.text
+	assert "LLM usage in all: 4 requests, 1,500 input / 90 output tokens" in caplog.text
+
+
+def test_a_run_without_llm_calls_has_an_empty_total(tmp_path: Path) -> None:
+	run = start_run(WebComplySettings(scans_dir=tmp_path), [])
+	end_run(run)
+	saved = read_index(run.path)
+	assert saved["llm_usage"] == []
+	assert saved["llm_total"]["requests"] == 0

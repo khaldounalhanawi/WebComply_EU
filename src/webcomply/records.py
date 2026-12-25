@@ -108,6 +108,33 @@ class FirstLook(BaseModel):
 		return sorted(domains)
 
 
+class LlmUsage(BaseModel):
+	"""Requests, tokens and seconds of one LLM step with all its attempts, or a sum of several."""
+
+	requests: int = 0
+	input_tokens: int = 0
+	output_tokens: int = 0
+	duration_s: float = 0.0
+
+	def plus(self, other: "LlmUsage") -> "LlmUsage":
+		"""The sum of this usage and `other`."""
+		return LlmUsage(
+			requests=self.requests + other.requests,
+			input_tokens=self.input_tokens + other.input_tokens,
+			output_tokens=self.output_tokens + other.output_tokens,
+			duration_s=round(self.duration_s + other.duration_s, 2),
+		)
+
+
+class LlmStepUsage(BaseModel):
+	"""The LLM usage of one step and model, added up over a run."""
+
+	step: str  # e.g. "gate V5"
+	model: str
+	calls: int = 0
+	usage: LlmUsage = Field(default_factory=LlmUsage)
+
+
 class LlmCallRecord(BaseModel):
 	"""Record of one LLM call for the evidence: what was sent and what came back (gate V5; later other LLM steps)."""
 
@@ -117,6 +144,7 @@ class LlmCallRecord(BaseModel):
 	label: Literal["normal", "error", "captcha", "blocked", "unclear"] | None = None  # None: no answer
 	short_reason: str | None = None  # the LLM's one-line reason
 	error: str | None = None  # why there is no answer (no key, timeout, rate limit, malformed answer, ...)
+	usage: LlmUsage = Field(default_factory=LlmUsage)
 
 
 class GateResult(BaseModel):
@@ -264,6 +292,7 @@ class VisionResult(BaseModel):
 	# consent banner (`tree_disagrees`), e.g. `accessibility/01_page.yaml: - region "Cookie notice":`
 	tree_hint: str | None = None
 	buttons_found: list[ButtonFound] = []  # the named buttons of a consent banner, found in the page
+	usage: LlmUsage = Field(default_factory=LlmUsage)
 
 
 # Why "no banner found" is not confirmed and a human checks the screenshot: the vision call's reason, or AI was off

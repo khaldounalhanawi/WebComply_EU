@@ -1,23 +1,26 @@
 import re
+import time
+from collections.abc import Generator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 from pydantic_ai import Agent
 from pydantic_ai.models import Model
 from pydantic_ai.models.anthropic import AnthropicModelSettings
+from pydantic_ai.usage import RunUsage
 
-# Shared by every LLM step (gate V5, vision V6, and later ones): settings, text cleaning, naming, errors, startup ping.
+from webcomply.records import LlmStepUsage, LlmUsage
 
-# Claude Haiku 5.5 thinks by default, and thinking tokens count against `max_tokens`: with thinking on, a small cap is
-# used up before any answer is written. So thinking is off and effort is low (thinking can only be turned off at effort
-# `high` or below). No `temperature`: Haiku 5.5 rejects non-default sampling values. The `anthropic_` settings are
-# ignored by other providers.
 NO_THINKING = AnthropicModelSettings(anthropic_thinking={"type": "disabled"}, anthropic_effort="low")
-PING_PROMPT = "Reply with the single word OK."  # the startup check's tiny call
+PING_PROMPT = "Reply with the single word OK."
+PING_STEP = "startup check"
 PING_SETTINGS = AnthropicModelSettings(max_tokens=10, timeout=15, max_retries=0, **NO_THINKING)
 
-# Control characters and invisible direction / zero-width marks, which can hide text from a human reader.
 HIDDEN_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]")
 DELIMITER = re.compile(r"</?\s*website_content\s*>", re.IGNORECASE)
+
+run_usage: ContextVar[list[LlmStepUsage] | None] = ContextVar("run_usage", default=None)
 
 
 def describe_model(agent: Agent[None, Any]) -> str:
@@ -34,11 +37,54 @@ def describe_llm_error(error: Exception) -> str:
 	return f"{type(error).__name__}: {message}"[:200]
 
 
+@contextmanager
+def count_run_usage() -> Generator[list[LlmStepUsage]]:
+	"""Add up the usage of every LLM call made inside the block, per step and model. Inside an outer block, the
+	outer totals are used."""
+	totals = run_usage.get()
+	if totals is not None:
+		yield totals
+		return
+	totals = []
+	previous = run_usage.set(totals)
+	try:
+		yield totals
+	finally:
+		run_usage.reset(previous)
+
+
+def note_usage(step: str, model: str, usage: RunUsage, started: float) -> LlmUsage:
+	"""The usage of one LLM step (all attempts, since the monotonic time `started`), also added to the run's
+	totals when they are counted."""
+	call_usage = LlmUsage(
+		requests=usage.requests,
+		input_tokens=usage.input_tokens,
+		output_tokens=usage.output_tokens,
+		duration_s=round(time.monotonic() - started, 2),
+	)
+	totals = run_usage.get()
+	if totals is None:
+		return call_usage
+	matches = [row for row in totals if row.step == step and row.model == model]
+	if matches:
+		row = matches[0]
+	else:
+		row = LlmStepUsage(step=step, model=model)
+		totals.append(row)
+	row.calls += 1
+	row.usage = row.usage.plus(call_usage)
+	return call_usage
+
+
 async def ping_model(agent: Agent[None, Any]) -> str | None:
 	"""Startup check: one tiny call to the agent's model. None if it answered, else why not."""
+	usage = RunUsage()
+	started = time.monotonic()
+	problem = None
 	try:
 		ping_agent = Agent(agent.model, model_settings=PING_SETTINGS)
-		await ping_agent.run(PING_PROMPT)
+		await ping_agent.run(PING_PROMPT, usage=usage)
 	except Exception as error:  # wrong model name, no or wrong key, no credit, local model missing, ...
-		return describe_llm_error(error)
-	return None
+		problem = describe_llm_error(error)
+	note_usage(PING_STEP, describe_model(agent), usage, started)
+	return problem

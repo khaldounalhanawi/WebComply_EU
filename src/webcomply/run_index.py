@@ -1,12 +1,15 @@
+import logging
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
 
 from webcomply.config import WebComplySettings
 from webcomply.evidence import MANIFEST_SETTINGS
-from webcomply.records import ReasonCode, ScanRecord, ScanResult, ScanStatus
+from webcomply.records import LlmStepUsage, LlmUsage, ReasonCode, ScanRecord, ScanResult, ScanStatus
+
+log = logging.getLogger(__name__)
 
 RUNS_DIR = "runs"  # inside the scans folder: `scans/runs/<run_id>.json`
 
@@ -43,7 +46,17 @@ class RunIndex(BaseModel):
 	settings: dict[str, Any]  # what shapes the scans; never secrets
 	sites: list[SiteEntry] = []
 	rejected: list[RejectedLine] = []  # lines of the URL file that were not scanned, and why
+	llm_usage: list[LlmStepUsage] = []
 	path: Path = Field(exclude=True)
+
+	@computed_field
+	@property
+	def llm_total(self) -> LlmUsage:
+		"""The LLM usage of the whole run."""
+		total = LlmUsage()
+		for row in self.llm_usage:
+			total = total.plus(row.usage)
+		return total
 
 
 def write_run_index(run: RunIndex) -> None:
@@ -53,9 +66,11 @@ def write_run_index(run: RunIndex) -> None:
 	temporary.replace(run.path)
 
 
-def start_run(settings: WebComplySettings, rejected: list[RejectedLine]) -> RunIndex:
+def start_run(
+	settings: WebComplySettings, rejected: list[RejectedLine], llm_usage: list[LlmStepUsage] | None = None
+) -> RunIndex:
 	"""Create the run's index in `scans/runs/`, named after the UTC start time (`-2`, `-3` … if taken), with the
-	lines of the URL file that were `rejected` before the run."""
+	lines of the URL file that were `rejected` before the run and the run's LLM usage totals."""
 	started_at = datetime.now(UTC)
 	runs_dir = settings.scans_dir / RUNS_DIR
 	runs_dir.mkdir(parents=True, exist_ok=True)
@@ -72,6 +87,8 @@ def start_run(settings: WebComplySettings, rejected: list[RejectedLine]) -> RunI
 		rejected=rejected,
 		path=runs_dir / f"{run_id}.json",
 	)
+	if llm_usage is not None:
+		run.llm_usage = llm_usage  # the list the LLM steps keep adding to; passing it to the model would copy it
 	write_run_index(run)
 	return run
 
@@ -101,3 +118,27 @@ def end_run(run: RunIndex) -> None:
 	"""Note the end of the run. A run that crashed never gets here, so its `ended_at` stays empty."""
 	run.ended_at = datetime.now(UTC)
 	write_run_index(run)
+	log_llm_usage(run)
+
+
+def log_llm_usage(run: RunIndex) -> None:
+	"""Tell the user the run's LLM usage: one line per step and model, then the total."""
+	for row in run.llm_usage:
+		usage = row.usage
+		log.info(
+			"LLM usage, %s (%s): %d calls, %d requests, %s input / %s output tokens, %.1fs",
+			row.step,
+			row.model,
+			row.calls,
+			usage.requests,
+			f"{usage.input_tokens:,}",
+			f"{usage.output_tokens:,}",
+			usage.duration_s,
+		)
+	total = run.llm_total
+	log.info(
+		"LLM usage in all: %d requests, %s input / %s output tokens",
+		total.requests,
+		f"{total.input_tokens:,}",
+		f"{total.output_tokens:,}",
+	)

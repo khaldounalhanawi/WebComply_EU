@@ -15,7 +15,7 @@ from webcomply.cmp_rules import CmpRulesError
 from webcomply.config import CaptchaMode, ScannerSetup, WebComplySettings
 from webcomply.gate_llm import create_gate_agent
 from webcomply.human_captcha import CaptchaPrompter
-from webcomply.llm import ping_model
+from webcomply.llm import count_run_usage, ping_model
 from webcomply.loader import describe_redirect
 from webcomply.logging_setup import setup_logging
 from webcomply.pipeline import scan_batch
@@ -177,11 +177,13 @@ def find_prompter(setup: ScannerSetup) -> CaptchaPrompter | None:
 
 
 async def scan_with_browser(urls: list[str], setup: ScannerSetup, rejected: list[RejectedLine]) -> list[ScanRecord]:
-	"""Check the LLM, then start one browser for the whole run and scan the sites in it."""
-	setup = await probe_ai(setup)
-	prompter = find_prompter(setup)
-	async with open_browser(setup.settings) as browser:
-		return await scan_batch(urls, setup, browser, prompter, rejected)
+	"""Check the LLM, then start one browser for the whole run and scan the sites in it. The startup check's tokens
+	count toward the run's LLM usage."""
+	with count_run_usage():
+		setup = await probe_ai(setup)
+		prompter = find_prompter(setup)
+		async with open_browser(setup.settings) as browser:
+			return await scan_batch(urls, setup, browser, prompter, rejected)
 
 
 def run_scans(urls: list[str], setup: ScannerSetup, rejected: list[RejectedLine] | None = None) -> list[ScanRecord]:

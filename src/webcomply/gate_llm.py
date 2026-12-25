@@ -1,6 +1,7 @@
 import hashlib
 import logging
 import re
+import time
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -8,12 +9,14 @@ from pydantic import BaseModel, Field
 from pydantic_ai import Agent
 from pydantic_ai.models import Model
 from pydantic_ai.models.anthropic import AnthropicModelSettings
+from pydantic_ai.usage import RunUsage
 
-from webcomply.llm import DELIMITER, HIDDEN_CHARS, NO_THINKING, describe_llm_error, describe_model
+from webcomply.llm import DELIMITER, HIDDEN_CHARS, NO_THINKING, describe_llm_error, describe_model, note_usage
 from webcomply.records import FirstLook, LlmCallRecord
 
 log = logging.getLogger(__name__)
 
+STEP = "gate V5"
 TEXT_BUDGET = 2000  # characters of website text sent: overlay text first, then the start of the page text
 TITLE_BUDGET = 200
 REASON_BUDGET = 100
@@ -86,10 +89,13 @@ def build_prompt(first_look: FirstLook) -> str:
 async def ask_gate_llm(agent: GateAgent, first_look: FirstLook) -> LlmCallRecord:
 	"""V5: ask the LLM what the page is. Never raises: after `ATTEMPTS` failures, `error` says why."""
 	prompt = build_prompt(first_look)
-	llm_call = LlmCallRecord(model=describe_model(agent), prompt_hash=PROMPT_HASH, prompt=prompt)
+	model = describe_model(agent)
+	llm_call = LlmCallRecord(model=model, prompt_hash=PROMPT_HASH, prompt=prompt)
+	usage = RunUsage()
+	started = time.monotonic()
 	for attempt in range(1, ATTEMPTS + 1):
 		try:
-			result = await agent.run(prompt)
+			result = await agent.run(prompt, usage=usage)
 		except Exception as error:  # any failure (no key, timeout, rate limit, bad answer): the scan goes on
 			llm_call.error = describe_llm_error(error)
 			log.warning("gate LLM failed (attempt %d of %d): %s", attempt, ATTEMPTS, llm_call.error)
@@ -98,5 +104,6 @@ async def ask_gate_llm(agent: GateAgent, first_look: FirstLook) -> LlmCallRecord
 		llm_call.label = result.output.label
 		llm_call.short_reason = reason[:REASON_BUDGET]
 		llm_call.error = None
-		return llm_call
+		break
+	llm_call.usage = note_usage(STEP, model, usage, started)
 	return llm_call
