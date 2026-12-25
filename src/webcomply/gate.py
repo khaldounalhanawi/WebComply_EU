@@ -136,7 +136,7 @@ def check_validity(first_look: FirstLook) -> GateResult:
 
 
 def looks_real(first_look: FirstLook, min_chars: int) -> bool:
-	"""Python facts of a real page: more than `min_chars` of text, normal third-party traffic, no large overlay."""
+	"""True when the page has more than `min_chars` of text, normal third-party traffic and no large overlay."""
 	text = first_look.text or ""
 	long_text = len(text.strip()) > min_chars
 	normal_traffic = len(first_look.third_party_domains) >= NORMAL_THIRD_PARTY_SITES

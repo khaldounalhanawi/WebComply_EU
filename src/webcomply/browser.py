@@ -83,10 +83,9 @@ async def open_browser(settings: WebComplySettings) -> AsyncGenerator[Browser]:
 async def open_session(
 	browser: Browser, url: str, allow_downloads: bool = False, har_path: Path | None = None
 ) -> BrowserSession:
-	"""Open a fresh context for the site at `url`: no cookies or storage carry over, downloads are cancelled
-	unless `allow_downloads`, every address the page opens is checked by a `NavigationGuard`, popup windows are
-	blocked, and all traffic is recorded from the first request on (also as a HAR file at `har_path`, written when
-	the session closes, with response bodies as separate files next to it)."""
+	"""Open a fresh context and page for the site at `url`, with the address guard, popup blocker and network
+	recorder attached. Downloads are cancelled unless `allow_downloads`; with `har_path`, traffic is also written
+	as a HAR file when the session closes. Raises BrowserUnavailableError if the browser is gone."""
 	if not browser.is_connected():
 		raise BrowserUnavailableError("The browser was closed, so no further sites can be scanned.")
 	context = await browser.new_context(

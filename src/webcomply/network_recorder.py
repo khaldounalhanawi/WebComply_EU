@@ -11,8 +11,8 @@ log = logging.getLogger(__name__)
 
 
 class NetworkRecorder:
-	"""Keeps the tape running: every request of a browser context from the very first one, with its answer,
-	and every file the site tries to send. Attached before the page opens, so nothing is missed."""
+	"""Records every request of a browser context with its answer, and every file the site tries to send. Attach it
+	before the page opens, so nothing is missed."""
 
 	def __init__(self, allow_downloads: bool) -> None:
 		self.allow_downloads = allow_downloads

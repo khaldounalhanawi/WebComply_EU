@@ -11,6 +11,7 @@ from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Frame, Page
 
 from webcomply.banner_scripts import CMP_RULES_JS, DEEP_SEARCH_JS, KEYWORD_SEARCH_JS, READ_ELEMENT_JS
+from webcomply.banner_words import ANSWER_WORDS, TOPIC_WORDS
 from webcomply.cmp_rules import CmpRules
 from webcomply.config import WebComplySettings
 from webcomply.records import AccessibilityFile, BannerHit, BannerSearch, BoundingBox
@@ -52,13 +53,6 @@ CMP_SELECTORS = [
 	CmpSelector("Cookie Notice", "#cookie-notice"),
 ]
 
-# Keyword hit: an element floating over the page that talks about cookies or consent (DE / EN / FR) and holds a
-# button or link with a consent answer. Both are needed: a footer link "Cookie settings" alone is not a banner.
-TOPIC_WORDS = r"cookie|consent|einwilligung|zustimmung|datenschutz|privacy|privatsphäre|confidentialité|traceurs"
-ANSWER_WORDS = (
-	r"\b(akzeptieren|annehmen|zustimmen|einverstanden|ablehnen|verstanden|ok|accept|agree|allow|reject|decline|deny"
-	r"|refuse|got it|accepter|refuser)\b"
-)
 TEXT_CHARS = 500  # the start of the banner's text kept in the record
 QUICK_PHASE_S = 5.0  # node 5's part of the wait; the rest of `banner_long_wait_s` is node 6's (user)
 POLL_INTERVAL_S = 0.5  # the quick check runs again this often
@@ -213,12 +207,12 @@ async def find_banner(page: Page, deep: bool = False, cmp_rules: CmpRules | None
 	return hit
 
 
-async def wait_for_banner(
+async def check_for_banner(
 	page: Page, search: BannerSearch, long_wait_s: float, cmp_rules: CmpRules | None = None
 ) -> None:
-	"""Repeat the quick check every 0.5 s until a banner is on the screen or `long_wait_s` has passed. The heavy
-	steps (node 6) join twice: at the first check of the long phase and at the last check, never in every round.
-	Notes the hit, how many seconds after the start its check began, and the phase: quick (node 5) or long."""
+	"""Repeat the quick check every 0.5 s until a banner is on the screen or `long_wait_s` has passed; the heavy
+	steps (node 6) join at the first check of the long phase and at the last check. Notes the hit, when its check
+	began and the phase (quick or long) in `search`."""
 	start = time.monotonic()
 	deep_searched = False
 	while True:
@@ -272,7 +266,7 @@ async def save_accessibility(page: Page, scan_dir: Path) -> list[AccessibilityFi
 
 async def record_banner_page(page: Page, search: BannerSearch, scan_dir: Path, timeout_s: float) -> None:
 	"""After the wait: the screen when a banner was found, else a banner hidden in the page code (N2); then the
-	accessibility tree of every frame, which later steps read (node 6 step 3)."""
+	accessibility tree of every frame, which the vision check reads (node 7)."""
 	if search.hit is not None:
 		screenshot = await take_screenshot(page, timeout_s)
 		search.screenshot_file = write_screenshot(screenshot, scan_dir, BANNER_SCREENSHOT)
@@ -281,16 +275,15 @@ async def record_banner_page(page: Page, search: BannerSearch, scan_dir: Path, t
 	search.accessibility_files = await save_accessibility(page, scan_dir)
 
 
-async def search_banner(
+async def search_for_banner(
 	page: Page, scan_dir: Path, settings: WebComplySettings, cmp_rules: CmpRules | None = None
 ) -> BannerSearch:
-	"""Nodes 5–6: look for a consent banner on the screen, again every 0.5 s for up to `banner_long_wait_s`, with
-	the autoconsent rules (`cmp_rules`; None: left out) among the heavy steps. When one is found, the screen is kept
-	as `screenshots/04_banner.png`; when none is, a hidden one is looked for (N2). The accessibility tree is kept
-	either way."""
+	"""Nodes 5–6: look for a consent banner on the screen for up to `banner_long_wait_s` (autoconsent rules only if
+	`cmp_rules` is given). Found: the screen is kept as `screenshots/04_banner.png`; not found: a hidden one is
+	looked for (N2). The accessibility trees are kept either way; a Playwright error ends the search in `error`."""
 	search = BannerSearch(started_at=datetime.now(UTC), cmp_rules=cmp_rules.label if cmp_rules else None)
 	try:
-		await wait_for_banner(page, search, settings.banner_long_wait_s, cmp_rules)
+		await check_for_banner(page, search, settings.banner_long_wait_s, cmp_rules)
 		await record_banner_page(page, search, scan_dir, settings.timeout_s)
 	except PlaywrightError as error:
 		search.error = error.message
@@ -310,7 +303,7 @@ def log_banner(search: BannerSearch, long_wait_s: float) -> None:
 		name = hidden.cmp or hidden.element
 		log.warning("banner in the page code but not on the screen (N2): %s, %s", name, hidden.hidden)
 	if hit is None:
-		log.info("banner: none seen in %gs (the LLM steps, node 6 step 3 and node 7, are not built yet)", long_wait_s)
+		log.info("banner: none seen in %gs by the detector, the rules or the deep search", long_wait_s)
 		return
 	when = f"after {search.found_after_s:g}s, {search.phase} phase"
 	finder = hit.found_by.replace("_", " ")

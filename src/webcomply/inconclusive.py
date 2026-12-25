@@ -38,7 +38,12 @@ def find_reason(record: ScanRecord, gate: GateResult) -> tuple[ReasonCode | None
 	if step is not None and step.outcome in CAPTCHA_ENDINGS:
 		reason_code, text = CAPTCHA_ENDINGS[step.outcome]
 		return reason_code, f"{text} ({gate.reason})"
-	return find_gate_reason(gate), gate.reason
+	gate_reason = find_gate_reason(gate)
+	vision = record.banner.vision if record.banner is not None else None
+	answer = vision.answer if vision is not None and vision.unsure is None else None  # an unsure answer can't decide
+	if gate_reason is None and answer is not None and answer.verdict == "error_page":  # V6: no real page after all
+		return "vision_error_page", f"V6: vision check saw an error page ({answer.short_reason})"
+	return gate_reason, gate.reason
 
 
 def build_inconclusive(record: ScanRecord) -> ScanResult | None:

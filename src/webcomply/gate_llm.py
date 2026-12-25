@@ -9,6 +9,7 @@ from pydantic_ai import Agent
 from pydantic_ai.models import Model
 from pydantic_ai.models.anthropic import AnthropicModelSettings
 
+from webcomply.llm import DELIMITER, HIDDEN_CHARS, NO_THINKING, describe_llm_error, describe_model
 from webcomply.records import FirstLook, LlmCallRecord
 
 log = logging.getLogger(__name__)
@@ -33,18 +34,8 @@ Labels:
 short_reason: one line in English, at most 100 characters."""
 PROMPT_HASH = hashlib.sha256(INSTRUCTIONS.encode()).hexdigest()
 
-# A small answer; no SDK retries (`ATTEMPTS` decides). Claude Haiku 5.5 thinks by default, and thinking tokens count
-# against `max_tokens`: with thinking on, a small cap is used up before any answer is written. So thinking is off and
-# effort is low (thinking can only be turned off at effort `high` or below). No `temperature`: Haiku 5.5 rejects
-# non-default sampling values. The `anthropic_` settings are ignored by other providers.
-NO_THINKING = AnthropicModelSettings(anthropic_thinking={"type": "disabled"}, anthropic_effort="low")
+# A small answer; no SDK retries (`ATTEMPTS` decides); thinking off (see `NO_THINKING` in llm.py).
 GATE_SETTINGS = AnthropicModelSettings(max_tokens=150, timeout=15, max_retries=0, **NO_THINKING)
-PING_PROMPT = "Reply with the single word OK."  # the startup check's tiny call
-PING_SETTINGS = AnthropicModelSettings(max_tokens=10, timeout=15, max_retries=0, **NO_THINKING)
-
-# Control characters and invisible direction / zero-width marks, which can hide text from a human reader.
-HIDDEN_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]")
-DELIMITER = re.compile(r"</?\s*website_content\s*>", re.IGNORECASE)
 
 
 class PageVerdict(BaseModel):
@@ -92,20 +83,6 @@ def build_prompt(first_look: FirstLook) -> str:
 	)
 
 
-def describe_model(agent: GateAgent) -> str:
-	"""The model's name for the evidence, e.g. `anthropic:claude-haiku-5-5`."""
-	model = agent.model
-	if isinstance(model, Model):
-		return f"{model.system}:{model.model_name}"
-	return str(model)
-
-
-def describe_llm_error(error: Exception) -> str:
-	"""One line about a failed call. Provider messages don't contain the key."""
-	message = " ".join(str(error).split())
-	return f"{type(error).__name__}: {message}"[:200]
-
-
 async def ask_gate_llm(agent: GateAgent, first_look: FirstLook) -> LlmCallRecord:
 	"""V5: ask the LLM what the page is. Never raises: after `ATTEMPTS` failures, `error` says why."""
 	prompt = build_prompt(first_look)
@@ -123,13 +100,3 @@ async def ask_gate_llm(agent: GateAgent, first_look: FirstLook) -> LlmCallRecord
 		llm_call.error = None
 		return llm_call
 	return llm_call
-
-
-async def ping_gate_model(agent: GateAgent) -> str | None:
-	"""Startup check: one tiny call to the gate's model. None if it answered, else why not."""
-	try:
-		ping_agent = Agent(agent.model, model_settings=PING_SETTINGS)
-		await ping_agent.run(PING_PROMPT)
-	except Exception as error:  # wrong model name, no or wrong key, no credit, local model missing, ...
-		return describe_llm_error(error)
-	return None

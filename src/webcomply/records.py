@@ -72,7 +72,7 @@ class FirstLook(BaseModel):
 	load_event_fired: bool = False  # False: the load event did not come within the timeout
 	network_idle: bool = False  # False: the network was still busy after `traffic_wait_s`
 	t_snapshot: datetime | None = None  # when cookies and requests below were read (UTC)
-	title: str | None = None  # the page's <title>
+	title: str | None = None
 	text: str | None = None  # visible text of the page, including open shadow roots
 	# Visible text of large overlays (fixed/sticky or layered elements covering >= 30% of the viewport), e.g. a
 	# consent banner or a challenge box. None: no large overlay; empty: an overlay without readable text.
@@ -182,10 +182,10 @@ class BannerHit(BaseModel):
 	"""A consent banner seen on the screen (node 5; later also node 6 and node 7)."""
 
 	# detector: the quick check (node 5); cmp_rules: autoconsent's rules (node 6 step 1); deep_search: node 6 step 2.
-	# Later: llm_a11y
-	found_by: Literal["detector", "cmp_rules", "deep_search"]
-	# a known consent tool's selector, an autoconsent rule, or cookie words + a consent button
-	method: Literal["cmp_selector", "cmp_rule", "keywords"]
+	# llm_vision: the vision check (node 7), when nothing else found one
+	found_by: Literal["detector", "cmp_rules", "deep_search", "llm_vision"]
+	# a known consent tool's selector, an autoconsent rule, cookie words + a consent button, or the vision LLM
+	method: Literal["cmp_selector", "cmp_rule", "keywords", "vision"]
 	cmp: str | None = None  # the consent tool or autoconsent rule name, e.g. `OneTrust`; None for a keyword hit
 	# the CSS selector that matched (an autoconsent chain through shadow roots / iframes joined by ` >> `)
 	selector: str | None = None
@@ -194,6 +194,81 @@ class BannerHit(BaseModel):
 	bounding_box: BoundingBox  # on the screen; for a banner inside an iframe, the iframe's box
 	text: str  # the start of the banner's text
 	hidden: HiddenReason | None = None  # why it is not on the screen; None: it is (only a hidden banner has one)
+
+
+class ButtonSeen(BaseModel):
+	"""One button of a banner as the vision call (node 7) saw it. Screenshot pixels are CSS pixels here."""
+
+	name: str | None = Field(
+		description="The button's name copied exactly from the accessibility tree; null if the tree does not have it."
+	)
+	label: str = Field(description="The text on the button as shown on the screenshot.")
+	box: BoundingBox = Field(description="The button on the screenshot, in pixels from its top left corner.")
+
+
+class VisionAnswer(BaseModel):
+	"""The vision LLM's answer (structured output, node 7). `seen` comes first, so the model says what is on the
+	screen before it picks a verdict (models write the fields in order)."""
+
+	seen: str = Field(
+		description="First, one line: which layer or popup is on top of the page, if any, and what it is about."
+	)
+	verdict: Literal["consent_banner", "no_consent_banner", "error_page", "unclear"] = Field(
+		description=(
+			"consent_banner: a layer asking to accept or refuse cookies or tracking. no_consent_banner: the real page, "
+			"with no such layer (other popups don't count). error_page: no real page. unclear: you can't tell."
+		)
+	)
+	accept: ButtonSeen | None = None  # the buttons only for a consent banner, each only if its first layer shows it
+	reject: ButtonSeen | None = None
+	settings: ButtonSeen | None = None
+	short_reason: str = Field(description="One line, at most 100 characters.")
+
+
+class TreeSent(BaseModel):
+	"""How much of one accessibility file went into the vision call."""
+
+	file: str  # e.g. `accessibility/01_page.yaml`
+	sent_chars: int
+	cut_chars: int  # left out to stay within the size limit
+
+
+# Why the vision call's answer needs a human: the model said unclear; it said error_page but the page looks real
+# (planted text can't end a real scan); it saw no consent banner, but the accessibility tree holds one (below the
+# window, or hidden: the visitor did not see it); or there is no usable answer (failed twice, or a box off the
+# screenshot).
+VisionUnsure = Literal["unclear", "disagreed", "tree_disagrees", "not_available"]
+
+
+class ButtonFound(BaseModel):
+	"""A button the vision check named, found in the page by its role and exact name: its real box (node 7)."""
+
+	role: Literal["accept", "reject", "settings"]
+	name: str  # the accessible name the model copied from the tree
+	box: BoundingBox  # on the screen, read from the page (the model's own box is only a fallback)
+	frame_url: str | None = None  # the iframe it is in; None: the page itself
+
+
+class VisionResult(BaseModel):
+	"""Record of the vision call (node 7) for the evidence: what was sent, what came back, and whether it is sure."""
+
+	model: str  # e.g. `anthropic:claude-haiku-5-5`
+	prompt_hash: str  # SHA-256 of the instructions, so a changed prompt shows up in the evidence
+	prompt: str  # the exact text sent with the screenshot (host, size, cleaned and cut accessibility trees)
+	screenshot_file: str | None = None  # the screenshot sent, e.g. `screenshots/05_vision.png`
+	trees: list[TreeSent] = []
+	answer: VisionAnswer | None = None  # None: no usable answer
+	error: str | None = None  # why there is no answer (no key, timeout, malformed answer, box off the screenshot, ...)
+	unsure: VisionUnsure | None = None  # set: a human checks the screenshot; None: the answer stands
+	# the part of the full accessibility tree that holds cookie words and an answer button, when the model saw no
+	# consent banner (`tree_disagrees`), e.g. `accessibility/01_page.yaml: - region "Cookie notice":`
+	tree_hint: str | None = None
+	buttons_found: list[ButtonFound] = []  # the named buttons of a consent banner, found in the page
+
+
+# Why "no banner found" is not confirmed and a human checks the screenshot: the vision call's reason, or AI was off
+# (no call made).
+BannerUnsure = Literal["unclear", "disagreed", "tree_disagrees", "not_available", "ai_off"]
 
 
 class AccessibilityFile(BaseModel):
@@ -210,7 +285,8 @@ class BannerSearch(BaseModel):
 	ended_at: datetime | None = None  # UTC: when the search ended, its files written
 	hit: BannerHit | None = None  # None: no banner seen within `banner_long_wait_s`
 	found_after_s: float | None = None  # seconds from `started_at` to the check that found it
-	phase: Literal["quick", "long"] | None = None  # quick: within the first 5 s (node 5); long: after (node 6)
+	# quick: within the first 5 s (node 5); long: after (node 6); vision: the vision check after the wait (node 7)
+	phase: Literal["quick", "long", "vision"] | None = None
 	screenshot_file: str | None = None  # the screen when the banner was found
 	# N2: no banner on the screen, but one in the page code (a known tool's element, or cookie words with a consent
 	# button), checked once after the wait. Rules C2/C3 may still read it.
@@ -218,6 +294,8 @@ class BannerSearch(BaseModel):
 	accessibility_files: list[AccessibilityFile] = []  # accessibility tree at the end of the search, one per frame
 	error: str | None = None  # why the search stopped (the page went away), when it did
 	cmp_rules: str | None = None  # the autoconsent rules checked, e.g. "autoconsent v18.9.0"; None: not used
+	vision: VisionResult | None = None  # the vision check (node 7), when nothing was on the screen; None: not called
+	banner_unsure: BannerUnsure | None = None  # set: "no banner found" is not confirmed, a human checks the screenshot
 
 
 class ScanRecord(BaseModel):

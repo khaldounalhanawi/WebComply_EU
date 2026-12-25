@@ -13,14 +13,16 @@ from pydantic import ValidationError
 from webcomply.browser import BrowserUnavailableError, open_browser
 from webcomply.cmp_rules import CmpRulesError
 from webcomply.config import CaptchaMode, ScannerSetup, WebComplySettings
-from webcomply.gate_llm import create_gate_agent, ping_gate_model
+from webcomply.gate_llm import create_gate_agent
 from webcomply.human_captcha import CaptchaPrompter
+from webcomply.llm import ping_model
 from webcomply.loader import describe_redirect
 from webcomply.logging_setup import setup_logging
 from webcomply.pipeline import scan_batch
 from webcomply.records import ScanRecord
 from webcomply.run_index import RejectedLine
 from webcomply.urls import clean_url, read_url_file
+from webcomply.vision_llm import create_vision_agent
 
 log = logging.getLogger(__name__)
 
@@ -48,8 +50,7 @@ class TerminalPrompter:
 	"""Asks the person at the terminal about captcha sites (`CaptchaPrompter` for the CLI), with the terminal bell.
 
 	Typed lines are read by one background thread for the whole captcha round and handed over through a queue, so
-	a wait that ends another way (the page moved on) never swallows a line typed later. The thread starts after the
-	"solve now?" question, which reads the terminal itself."""
+	a wait that ends another way never swallows a line typed later."""
 
 	def __init__(self, stream: TextIO | None = None) -> None:
 		self.stream = stream or sys.stdin
@@ -97,15 +98,10 @@ class TerminalPrompter:
 				return  # the event loop is closed: the run has ended
 
 
-def build_setup(
-	out: Path | None,
-	timeout_s: float | None = None,
-	headless: bool = False,
-	no_ai: bool = False,
-	captcha: CaptchaMode | None = None,
-) -> ScannerSetup:
-	"""Settings from env / `.env`, with the command-line options on top, the gate's LLM agent unless AI is off, and the
-	autoconsent rules. Exits with a message if a value is invalid or the rules don't match their approved hash."""
+def collect_overrides(
+	out: Path | None, timeout_s: float | None, headless: bool, no_ai: bool, captcha: CaptchaMode | None
+) -> dict[str, Any]:
+	"""The settings the command-line options change; an option that was not given changes nothing."""
 	overrides: dict[str, Any] = {}
 	if no_ai:
 		overrides["use_ai"] = False
@@ -117,6 +113,20 @@ def build_setup(
 		overrides["timeout_s"] = timeout_s
 	if headless:
 		overrides["headless"] = True
+	return overrides
+
+
+def build_setup(
+	out: Path | None,
+	timeout_s: float | None = None,
+	headless: bool = False,
+	no_ai: bool = False,
+	captcha: CaptchaMode | None = None,
+) -> ScannerSetup:
+	"""Build the `ScannerSetup`: settings from env / `.env` with the command-line options on top, the LLM agents
+	unless AI is off, and the autoconsent rules. Exits with code 2 if a setting is invalid or the rules don't match
+	their approved hash."""
+	overrides = collect_overrides(out, timeout_s, headless, no_ai, captcha)
 	try:
 		settings = WebComplySettings(**overrides)
 	except ValidationError as error:
@@ -125,30 +135,38 @@ def build_setup(
 			typer.echo(f"Invalid setting {name}: {problem['msg']}", err=True)
 		raise typer.Exit(code=2) from error
 	gate_agent = create_gate_agent(settings.gate_model) if settings.use_ai else None
+	vision_agent = create_vision_agent(settings.vision_model) if settings.use_ai else None
 	try:
-		return ScannerSetup(settings=settings, gate_agent=gate_agent)
+		return ScannerSetup(settings=settings, gate_agent=gate_agent, vision_agent=vision_agent)
 	except CmpRulesError as error:
 		typer.echo(f"Cannot start: {error}", err=True)
 		raise typer.Exit(code=2) from error
 
 
 async def probe_ai(setup: ScannerSetup) -> ScannerSetup:
-	"""Before any site: make sure the gate's LLM answers. If not, the user chooses to go on without AI or to stop.
-	Without a person to ask (headless, or input is not a terminal) the run stops: nothing runs without AI silently."""
+	"""Ping the gate's LLM, and the vision LLM when it is another model. If one fails, the user chooses to go on
+	without AI or to stop; with no one to ask (headless, or no terminal) the run stops. Returns the setup, without
+	agents if the user chose to go on without AI."""
+	settings = setup.settings
 	if setup.gate_agent is None:
-		log.warning("AI is off: the gate's LLM check (V5) is skipped, pages that pass V1–V4 are marked unsure")
+		log.warning("AI is off: the gate's LLM check (V5) and the vision check are skipped; results are marked unsure")
 		return setup
-	problem = await ping_gate_model(setup.gate_agent)
-	if problem is None:
-		log.info("gate LLM ready (%s)", setup.settings.gate_model)
-		return setup
-	typer.secho(f"Gate LLM not reachable ({setup.settings.gate_model}): {problem}", fg=typer.colors.RED, err=True)
-	if setup.settings.headless or not sys.stdin.isatty():
-		typer.echo("Fix the model setting or key, or pass --no-ai to scan without the LLM check.", err=True)
-		raise typer.Exit(code=2)
-	if not typer.confirm("Continue without AI?", default=False):
-		raise typer.Exit(code=1)
-	return replace(setup, gate_agent=None)
+	models = [("Gate LLM", setup.gate_agent, settings.gate_model)]
+	if setup.vision_agent is not None and settings.vision_model != settings.gate_model:
+		models.append(("Vision LLM", setup.vision_agent, settings.vision_model))
+	for name, agent, model in models:
+		problem = await ping_model(agent)
+		if problem is None:
+			log.info("%s ready (%s)", name, model)
+			continue
+		typer.secho(f"{name} not reachable ({model}): {problem}", fg=typer.colors.RED, err=True)
+		if settings.headless or not sys.stdin.isatty():
+			typer.echo("Fix the model setting or key, or pass --no-ai to scan without the LLM checks.", err=True)
+			raise typer.Exit(code=2)
+		if not typer.confirm("Continue without AI?", default=False):
+			raise typer.Exit(code=1)
+		return replace(setup, gate_agent=None, vision_agent=None)
+	return setup
 
 
 def find_prompter(setup: ScannerSetup) -> CaptchaPrompter | None:
@@ -167,8 +185,8 @@ async def scan_with_browser(urls: list[str], setup: ScannerSetup, rejected: list
 
 
 def run_scans(urls: list[str], setup: ScannerSetup, rejected: list[RejectedLine] | None = None) -> list[ScanRecord]:
-	"""Run the scans; if the browser can't start or was closed, say why and exit instead of showing a traceback.
-	`rejected`: lines of the URL file that were not scanned, for the run index."""
+	"""Run the scans (`rejected`: URL file lines for the run index). Exits with code 1 if the browser can't start or
+	was closed."""
 	try:
 		return asyncio.run(scan_with_browser(urls, setup, rejected or []))
 	except BrowserUnavailableError as error:
@@ -177,8 +195,7 @@ def run_scans(urls: list[str], setup: ScannerSetup, rejected: list[RejectedLine]
 
 
 def clean_url_list(raw_urls: list[str]) -> tuple[list[str], list[RejectedLine]]:
-	"""Clean every URL of a batch. Lines that are not valid are not scanned: each gets a warning now, and is
-	returned as rejected so the end of the run and the run index list it again."""
+	"""Clean every URL of a batch. Invalid lines get a warning and are returned as rejected, not scanned."""
 	urls = []
 	rejected = []
 	for raw in raw_urls:

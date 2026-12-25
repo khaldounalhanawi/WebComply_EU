@@ -47,7 +47,7 @@ def clean_url(raw: str) -> str:
 
 
 def check_not_a_file(path: str, raw: str) -> None:
-	"""Raise ValueError if the path ends in a file ending like `.exe` or `.pdf` (case ignored; the query is ignored)."""
+	"""Raise ValueError if the path ends in a file ending like `.exe` or `.pdf` (case ignored)."""
 	last_part = path.rsplit("/", 1)[-1].lower()
 	ending = Path(last_part).suffix
 	if ending in FILE_ENDINGS:
@@ -75,7 +75,7 @@ def check_host_name(host: str, raw: str) -> None:
 		ipaddress.ip_address(host)
 		return
 	except ValueError:
-		pass  # not an IP address, so it must be a domain name
+		pass
 	try:
 		ascii_host = host.encode("idna").decode("ascii")  # münchen.de -> xn--mnchen-3ya.de
 	except UnicodeError as error:

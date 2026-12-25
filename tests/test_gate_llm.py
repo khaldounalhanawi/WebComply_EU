@@ -7,14 +7,13 @@ from pydantic_ai.models.test import TestModel
 from webcomply.gate_llm import (
 	GATE_SETTINGS,
 	INSTRUCTIONS,
-	PING_SETTINGS,
 	PROMPT_HASH,
 	TEXT_BUDGET,
 	ask_gate_llm,
 	build_prompt,
 	create_gate_agent,
-	ping_gate_model,
 )
+from webcomply.llm import PING_SETTINGS
 from webcomply.records import FirstLook
 
 
@@ -155,12 +154,3 @@ async def test_malformed_answer_counts_as_failure() -> None:
 	llm_call = await ask_gate_llm(create_gate_agent(answer_with("maybe")), make_first_look())
 	assert llm_call.label is None
 	assert llm_call.error is not None
-
-
-async def test_startup_check_passes_with_a_working_model() -> None:
-	assert await ping_gate_model(create_gate_agent(TestModel())) is None
-
-
-async def test_startup_check_reports_an_unusable_model() -> None:
-	problem = await ping_gate_model(create_gate_agent("anthropic:claude-haiku-5-5"))
-	assert problem is not None  # no key here, and real requests are blocked in tests

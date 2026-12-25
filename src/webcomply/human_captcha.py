@@ -83,9 +83,8 @@ def mark_captcha_sites(records: list[ScanRecord], mode: ChosenCaptchaMode, scans
 async def take_new_look(
 	session: BrowserSession, url: str, settings: WebComplySettings, start: tuple[int, int]
 ) -> tuple[FirstLook, list[str]] | None:
-	"""First the names of the cookies in the browser right now, before the new page's scripts add their own: they
-	were set while the captcha was being solved. Then a new first look, snapshot taken, whose requests and redirect
-	chain begin at `start` (the navigation that left the captcha). None if the window was closed meanwhile."""
+	"""Read the names of the cookies set while the captcha was solved, then take a new first look (snapshot taken)
+	whose requests and redirect chain begin at `start`. Returns both; None if the window was closed meanwhile."""
 	try:
 		cookies = await session.context.cookies()
 		cookie_names = [cookie.get("name", "") for cookie in cookies]
@@ -172,8 +171,8 @@ class CaptchaWatcher:
 			step.ended_at = datetime.now(UTC)
 
 	async def wait_for_solve(self, step: CaptchaStep) -> FirstLook | None:
-		"""One deadline, set once: navigations, quick checks and new waits never move it. It covers only the
-		person's part; the new first look then gets the usual waits."""
+		"""Wait until the captcha seems solved, within one deadline that nothing moves. Returns the new look, or None
+		on timeout or a closed window (`step.ended_by` says which); raises `SiteAbortedError` on `abort`."""
 		deadline = time.monotonic() + self.settings.captcha_wait_s
 		while True:
 			remaining_s = deadline - time.monotonic()

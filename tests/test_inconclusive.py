@@ -5,7 +5,18 @@ from typing import Literal
 import pytest
 
 from webcomply.inconclusive import RULE_IDS, build_inconclusive
-from webcomply.records import CaptchaOutcome, CaptchaStep, FirstLook, GateResult, LlmCallRecord, ScanRecord
+from webcomply.records import (
+	BannerSearch,
+	CaptchaOutcome,
+	CaptchaStep,
+	FirstLook,
+	GateResult,
+	LlmCallRecord,
+	ScanRecord,
+	VisionAnswer,
+	VisionResult,
+	VisionUnsure,
+)
 
 CAPTCHA_GATE = GateResult(status="captcha", rule="V2", reason="V2: Cloudflare challenge page", vendor="Cloudflare")
 
@@ -120,3 +131,26 @@ def test_reload_without_captcha_is_judged_by_the_new_look() -> None:
 	assert result is not None
 	assert result.reason_code == "bot_wall"
 	assert result.vendor == "Imperva"
+
+
+def make_vision_record(verdict: Literal["error_page", "no_consent_banner"], unsure: VisionUnsure | None) -> ScanRecord:
+	"""A scan whose gate passed and whose vision check (node 7) answered `verdict`."""
+	answer = VisionAnswer(seen="a white page with a message", verdict=verdict, short_reason="Access denied page")
+	vision = VisionResult(model="test", prompt_hash="0", prompt="", answer=answer, unsure=unsure)
+	record = make_record(GateResult(status="valid", reason="V5: normal"))
+	record.banner = BannerSearch(started_at=datetime.now(UTC), vision=vision, banner_unsure=unsure)
+	return record
+
+
+def test_vision_error_page_gives_inconclusive() -> None:
+	result = build_inconclusive(make_vision_record("error_page", None))
+	assert result is not None
+	assert result.reason_code == "vision_error_page"
+	assert result.reason == "V6: vision check saw an error page (Access denied page)"
+
+
+@pytest.mark.parametrize(("verdict", "unsure"), [("error_page", "disagreed"), ("no_consent_banner", None)])
+def test_unsure_or_other_vision_answer_gives_no_verdict(
+	verdict: Literal["error_page", "no_consent_banner"], unsure: VisionUnsure | None
+) -> None:
+	assert build_inconclusive(make_vision_record(verdict, unsure)) is None

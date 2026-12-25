@@ -120,7 +120,8 @@ def mark_requests(requests: list[RequestEntry], site: str) -> list[RequestEntry]
 
 
 async def collect_network(session: BrowserSession, first_look: FirstLook, site: str) -> None:
-	"""Cookies and requests read at the same moment, plus popup and download attempts, marked against `site`."""
+	"""Fill in cookies and requests (read at the same moment, marked first or third party against `site`), plus
+	download and popup attempts."""
 	cookies = await session.context.cookies()
 	first_look.t_snapshot = datetime.now(UTC)
 	first_look.requests = mark_requests(session.recorder.look_requests, site)
@@ -130,9 +131,8 @@ async def collect_network(session: BrowserSession, first_look: FirstLook, site: 
 
 
 async def take_snapshot(session: BrowserSession, first_look: FirstLook, settings: WebComplySettings) -> None:
-	"""Fill the light snapshot the gate needs into `first_look`. The network part is kept even when the page
-	failed (evidence of what happened up to the failure); text, frames, HTML and screenshot only for a loaded page.
-	First party = the final site; for a failed page, the typed one."""
+	"""Fill the light snapshot the gate needs into `first_look`: the network part always, text, frames, HTML and
+	screenshot only for a loaded page. First party is the final site, or the typed one for a failed page."""
 	page = session.page
 	start_url = first_look.redirect_chain[0] if first_look.redirect_chain else page.url
 	site = find_site_domain(first_look.final_url or start_url)

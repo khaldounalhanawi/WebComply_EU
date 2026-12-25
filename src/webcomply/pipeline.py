@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 from playwright.async_api import Browser, Page
 
 from webcomply.active_scan import current_scan_dir
-from webcomply.banner_detector import search_banner
+from webcomply.banner_detector import search_for_banner
 from webcomply.browser import BrowserSession
 from webcomply.config import ScannerSetup, WebComplySettings
 from webcomply.evidence import seal_scan_folder
@@ -29,6 +29,7 @@ from webcomply.records import FirstLook, ScanRecord
 from webcomply.run_index import RejectedLine, RunIndex, add_aborted_site, add_site, end_run, start_run
 from webcomply.snapshot import log_snapshot, take_snapshot
 from webcomply.urls import find_site_domain
+from webcomply.vision import run_vision_check
 from webcomply.writer import (
 	AFTER_CAPTCHA_FILES,
 	CAPTCHA_RELOAD_FILES,
@@ -68,8 +69,8 @@ def create_scan_record(url: str, scans_dir: Path) -> ScanRecord:
 
 
 async def look_at_site(browser: Browser, record: ScanRecord, setup: ScannerSetup) -> None:
-	"""Nodes 1, 2 and 5 in one fresh context: load the site and take the first look, run the gate, and on a valid
-	page look for the banner while it is still open. Closing the context at the end writes the HAR."""
+	"""Nodes 1, 2 and 5–7 in one fresh context: load the site, take the first look, run the gate, and on a valid
+	page look for the banner while it is still open."""
 	settings = setup.settings
 	files = FIRST_LOOK_FILES
 	session, first_look = await load_site(browser, record.url, settings, record.scan_dir, files.har_prefix)
@@ -79,16 +80,24 @@ async def look_at_site(browser: Browser, record: ScanRecord, setup: ScannerSetup
 		record.first_look = first_look
 		record.gate = await run_gate(first_look, setup.gate_agent)
 		log_gate(record.gate)
-		await look_for_banner(session.page, record, setup)
+		await detect_banner(session.page, record, setup)
 		await save_downloads(session.recorder, record.scan_dir, files.har_prefix)
 	finally:
 		await session.close()
 
 
-async def look_for_banner(page: Page, record: ScanRecord, setup: ScannerSetup) -> None:
-	"""Nodes 5–6, only when the latest look passed the gate: a captcha or blocked page has no banner to judge."""
-	if record.gate is not None and record.gate.status == "valid":
-		record.banner = await search_banner(page, record.scan_dir, setup.settings, setup.cmp_rules)
+async def detect_banner(page: Page, record: ScanRecord, setup: ScannerSetup) -> None:
+	"""Nodes 5–7 on a page that passed the gate: search for the banner, then run the vision check (node 7) if the
+	search found nothing and did not stop on an error."""
+	if record.gate is None or record.gate.status != "valid" or record.first_look is None:
+		return
+	settings = setup.settings
+	record.banner = await search_for_banner(page, record.scan_dir, settings, setup.cmp_rules)
+	if record.banner.hit is not None or record.banner.error is not None:
+		return
+	await run_vision_check(
+		page, record.banner, record.scan_dir, record.first_look, setup.vision_agent, settings.timeout_s
+	)
 
 
 def note_look(look: FirstLook, scan_dir: Path, files: PageFiles) -> None:
@@ -101,9 +110,8 @@ def note_look(look: FirstLook, scan_dir: Path, files: PageFiles) -> None:
 def finish_site(
 	record: ScanRecord, settings: WebComplySettings, browser_version: str, run: RunIndex | None = None
 ) -> None:
-	"""The end of one site, once nothing more is added to its record: seal the folder (node 13), write the verdict
-	as `result.json` with the seal hash, and add the site to the run's index. For now only INCONCLUSIVE and pending
-	sites get a verdict (node 4)."""
+	"""End one site: seal its folder (node 13), write `result.json` with the seal hash when there is a verdict (for
+	now only INCONCLUSIVE and pending, node 4), and add the site to `run`, if given."""
 	token = current_scan_dir.set(record.scan_dir)
 	try:
 		seal_hash = seal_scan_folder(record, settings, browser_version)
@@ -120,9 +128,8 @@ def finish_site(
 
 
 async def scan(url: str, setup: ScannerSetup, browser: Browser, run: RunIndex | None = None) -> ScanRecord:
-	"""Scan one site, given as a clean URL (see `urls.clean_url`), in its own context of the shared `browser`.
-	`scan_record.json` is written at the end, whatever happened. A captcha site is not finished here: the captcha
-	round at the end of the batch (`handle_captcha_sites`) finishes it. A finished site is added to `run`, if given."""
+	"""Scan one clean URL (see `urls.clean_url`) in a fresh context of the shared `browser`. Always writes
+	`scan_record.json`. A captcha site is left for `handle_captcha_sites`; any other is finished and added to `run`."""
 	record = create_scan_record(url, setup.settings.scans_dir)
 	token = current_scan_dir.set(record.scan_dir)
 	try:
@@ -142,8 +149,8 @@ async def scan(url: str, setup: ScannerSetup, browser: Browser, run: RunIndex | 
 async def solve_with_human(
 	session: BrowserSession, record: ScanRecord, setup: ScannerSetup, prompter: CaptchaPrompter
 ) -> None:
-	"""Node 3: a person solves the captcha in this session. The page after it is a new first visit: its own first
-	look (network log from the solve navigation) and the full gate. Raises `SiteAbortedError` on `abort`."""
+	"""Node 3: wait for a person to solve the captcha in this session, then take a new look at the page and run the
+	full gate on it. Raises `SiteAbortedError` when the person types `abort`."""
 	step = record.captcha
 	if step is None:
 		return
@@ -162,9 +169,8 @@ async def solve_with_human(
 async def reload_captcha_site(
 	record: ScanRecord, setup: ScannerSetup, browser: Browser, prompter: CaptchaPrompter
 ) -> None:
-	"""Node 3: load a captcha site again in a fresh context (its first one is long closed), give a challenge that
-	clears itself 2 s, and run the gate. No captcha this time: the scan goes on from this look. Captcha again: a
-	person solves it in this context."""
+	"""Node 3: load a captcha site again in a fresh context, give a self-clearing challenge 2 s, and run the gate.
+	Still a captcha: a person solves it in this context. Then the banner search runs on a valid page."""
 	settings = setup.settings
 	files = CAPTCHA_RELOAD_FILES
 	session, look = await load_site(browser, record.url, settings, record.scan_dir, files.har_prefix)
@@ -181,17 +187,17 @@ async def reload_captcha_site(
 		apply_reload(record, look, gate, cookie_names)
 		if gate.status == "captcha":
 			await solve_with_human(session, record, setup, prompter)
-		await look_for_banner(session.page, record, setup)
+		await detect_banner(session.page, record, setup)
 		await save_downloads(session.recorder, record.scan_dir, files.har_prefix)
 	finally:
-		await session.close()  # writes the HAR of the reload and the human step
+		await session.close()
 
 
 async def handle_captcha_site(
 	record: ScanRecord, setup: ScannerSetup, browser: Browser, prompter: CaptchaPrompter, run: RunIndex
 ) -> bool:
-	"""One captcha site of the round, logged into its own scan.log. False when the person typed `abort`: then
-	nothing is kept for the site, its scan folder is deleted."""
+	"""Reload and finish one captcha site of the round. Returns False when the person typed `abort`: its scan folder
+	is then deleted."""
 	aborted = False
 	token = current_scan_dir.set(record.scan_dir)
 	try:
@@ -251,10 +257,9 @@ async def scan_batch(
 	prompter: CaptchaPrompter | None = None,
 	rejected: list[RejectedLine] | None = None,
 ) -> list[ScanRecord]:
-	"""Scan clean URLs one after another, pausing `pause_s` between sites (browser conduct: slow pacing).
-	Sites the gate calls captcha are handled at the end, so the rest of the batch is not held up (node 3).
-	Each finished site goes into the run's index, `scans/runs/<run_id>.json`, with the `rejected` lines of the URL
-	file."""
+	"""Scan clean URLs one after another, pausing `pause_s` between sites; captcha sites are handled at the end
+	(node 3). Writes the run index `scans/runs/<run_id>.json` with the `rejected` lines of the URL file. Returns the
+	records of all sites not aborted."""
 	run = start_run(setup.settings, rejected or [])
 	log.info("run %s: index at %s", run.run_id, run.path)
 	records = []

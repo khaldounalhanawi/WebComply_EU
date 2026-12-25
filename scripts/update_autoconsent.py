@@ -95,7 +95,7 @@ def show_release(release: Release, now: datetime) -> None:
 
 
 def find_mismatches(release: Release, lock: dict[str, str]) -> list[str]:
-	"""Compare a fetched release with the approved lock values."""
+	"""Where a fetched release differs from the approved lock values (commit, SHA-256); empty if it matches."""
 	mismatches = []
 	if release.commit != lock["commit"]:
 		mismatches.append(f"commit is {release.commit}, approved {lock['commit']}")

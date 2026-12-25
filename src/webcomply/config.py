@@ -7,6 +7,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from webcomply.cmp_rules import CmpRules, load_cmp_rules
 from webcomply.gate_llm import GateAgent
+from webcomply.vision_llm import VisionAgent
 
 CaptchaMode = Literal["ask", "defer", "skip"]  # what to do with captcha sites (node 3); see `captcha_mode`
 
@@ -30,6 +31,8 @@ class WebComplySettings(BaseSettings):
 	banner_long_wait_s: float = Field(default=10.0, ge=0)
 	# Gate LLM (V5), any Pydantic AI model string. The key goes in the provider's own variable (ANTHROPIC_API_KEY, ...).
 	gate_model: str = "anthropic:claude-haiku-5-5"
+	# Vision check (node 7), any Pydantic AI model that takes images; the startup check pings it if it isn't the gate's.
+	vision_model: str = "anthropic:claude-haiku-5-5"
 	use_ai: bool = True  # false (`--no-ai`): no LLM calls; pages that pass V1–V4 are marked unsure
 	# Captcha sites (node 3): ask = at the end of the run, a human solves them; defer = list them in a pending file for
 	# a later run; skip = just record captcha. ask needs a visible browser and a terminal, otherwise it works like skip.
@@ -43,4 +46,5 @@ class ScannerSetup:
 
 	settings: WebComplySettings
 	gate_agent: GateAgent | None = None  # None: AI is off, the gate skips V5
+	vision_agent: VisionAgent | None = None  # None: AI is off, "no banner found" stays unconfirmed (node 7)
 	cmp_rules: CmpRules = field(default_factory=load_cmp_rules)  # autoconsent rules (node 6), checked on load

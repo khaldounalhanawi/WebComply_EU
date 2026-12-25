@@ -25,7 +25,7 @@ async def test_popups_without_a_click_are_blocked_and_recorded(
 	assert urls == targets
 	assert all(popup.blocked for popup in first_look.popups)
 	requested = {entry.url for entry in session.recorder.requests}
-	assert requested.isdisjoint(targets)  # no popup loaded anything
+	assert requested.isdisjoint(targets)
 	assert len(session.context.pages) <= 1
 
 

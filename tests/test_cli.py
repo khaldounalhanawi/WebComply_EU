@@ -12,6 +12,7 @@ from webcomply.cli import TerminalPrompter, app, build_setup, find_prompter, pro
 from webcomply.config import ScannerSetup, WebComplySettings
 from webcomply.gate_llm import create_gate_agent
 from webcomply.records import FirstLook, ScanRecord
+from webcomply.vision_llm import create_vision_agent
 
 runner = CliRunner()
 
@@ -188,6 +189,32 @@ async def test_working_llm_keeps_the_agent(settings: WebComplySettings) -> None:
 	setup = ScannerSetup(settings=settings, gate_agent=create_gate_agent(TestModel()))
 	checked = await probe_ai(setup)
 	assert checked.gate_agent is setup.gate_agent
+
+
+def test_no_ai_flag_builds_no_vision_agent(monkeypatch: pytest.MonkeyPatch) -> None:
+	monkeypatch.setenv("WEBCOMPLY_USE_AI", "true")
+	assert build_setup(None).vision_agent is not None
+	assert build_setup(None, no_ai=True).vision_agent is None
+
+
+async def test_unreachable_vision_model_stops_a_headless_run(
+	settings: WebComplySettings, capsys: pytest.CaptureFixture[str]
+) -> None:
+	settings.headless = True
+	settings.vision_model = "anthropic:claude-sonnet-5-5"  # not the gate's model, so it is pinged; requests are blocked
+	vision_agent = create_vision_agent(settings.vision_model)
+	setup = ScannerSetup(settings=settings, gate_agent=create_gate_agent(TestModel()), vision_agent=vision_agent)
+	with pytest.raises(typer.Exit):
+		await probe_ai(setup)
+	assert "Vision LLM not reachable (anthropic:claude-sonnet-5-5)" in capsys.readouterr().err
+
+
+async def test_vision_model_same_as_the_gate_is_not_pinged_twice(settings: WebComplySettings) -> None:
+	settings.vision_model = settings.gate_model
+	vision_agent = create_vision_agent("anthropic:claude-haiku-5-5")  # would fail if pinged: requests are blocked
+	setup = ScannerSetup(settings=settings, gate_agent=create_gate_agent(TestModel()), vision_agent=vision_agent)
+	checked = await probe_ai(setup)
+	assert checked.vision_agent is vision_agent
 
 
 def test_captcha_option_overrides_setting(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -73,4 +73,4 @@ def find_next_address(event: dict[str, Any]) -> str | None:
 	for header in headers:
 		if header["name"].lower() == "location":
 			return urljoin(request_url, header["value"])
-	return None  # an ordinary response or a network error: nothing new to open
+	return None

@@ -27,6 +27,7 @@ MANIFEST_SETTINGS = {
 	"banner_long_wait_s",
 	"use_ai",
 	"gate_model",
+	"vision_model",
 	"captcha_mode",
 	"captcha_wait_s",
 }
@@ -85,7 +86,8 @@ def find_versions(browser_version: str) -> SoftwareVersions:
 
 
 def list_llm_steps(record: ScanRecord) -> list[LlmStep]:
-	"""The LLM calls behind the facts: the gate's V5 on the first look of a captcha site, and on the latest look."""
+	"""The LLM calls behind the facts: the gate's V5 on the first look of a captcha site, and on the latest look; the
+	vision check (node 7)."""
 	steps = []
 	if record.captcha is not None and record.captcha.first_gate.llm is not None:
 		first = record.captcha.first_gate.llm
@@ -94,6 +96,9 @@ def list_llm_steps(record: ScanRecord) -> list[LlmStep]:
 	if record.gate is not None and record.gate.llm is not None:
 		latest = record.gate.llm
 		steps.append(LlmStep(step="gate V5", model=latest.model, prompt_hash=latest.prompt_hash))
+	if record.banner is not None and record.banner.vision is not None:
+		vision = record.banner.vision
+		steps.append(LlmStep(step="vision check V6", model=vision.model, prompt_hash=vision.prompt_hash))
 	return steps
 
 
@@ -141,7 +146,7 @@ def list_sealed_files(scan_dir: Path) -> list[str]:
 
 def seal_scan_folder(record: ScanRecord, settings: WebComplySettings, browser_version: str) -> str:
 	"""Node 13: write `manifest.json`, then `SHA256SUMS` with the hash of every sealed file (the manifest included).
-	Returns the seal hash, the SHA-256 of `SHA256SUMS`, which `result.json`, the run index and the report cite."""
+	Returns the seal hash (the SHA-256 of `SHA256SUMS`); raises ValueError if the folder is already sealed."""
 	scan_dir = record.scan_dir
 	sums_path = scan_dir / SUMS_FILE
 	if sums_path.exists():

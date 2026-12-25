@@ -83,7 +83,7 @@ async def test_redirect_gives_final_url_and_chain(browser: Browser, site_url: st
 	assert first_look.status == 200
 	assert first_look.final_url == f"{site_url}/ok.html"
 	assert first_look.redirect_chain == [f"{site_url}/redirect", f"{site_url}/ok.html"]
-	assert first_look.redirected_to_site is None  # same site
+	assert first_look.redirected_to_site is None
 
 
 @pytest.mark.browser

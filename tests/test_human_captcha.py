@@ -175,7 +175,7 @@ async def test_captcha_site_is_loaded_again_at_the_end(
 	captcha_record = records[0]
 	assert prompter.counts == [1]
 	assert captcha_record.gate is not None
-	assert captcha_record.gate.status == "valid"  # no captcha the second time
+	assert captcha_record.gate.status == "valid"
 	assert captcha_record.captcha is not None
 	assert captcha_record.captcha.outcome == "no_captcha_on_reload"
 	first_pass = captcha_record.captcha.captcha_looks[0]
@@ -436,7 +436,7 @@ async def test_challenge_that_clears_itself_after_the_reload(
 	urls = [f"{site_url}/challenge-clears?id=self"]
 	records = await scan_batch(urls, ScannerSetup(settings=settings), browser, prompter)
 	record = records[0]
-	assert prompter.asked == []  # no human needed
+	assert prompter.asked == []
 	step = record.captcha
 	assert step is not None
 	assert step.outcome == "no_captcha_on_reload"

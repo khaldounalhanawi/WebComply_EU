@@ -9,11 +9,11 @@ import pytest
 
 from webcomply.config import WebComplySettings
 from webcomply.evidence import list_sealed_files, seal_scan_folder
-from webcomply.records import BannerSearch, FirstLook, GateResult, LlmCallRecord, ScanRecord
+from webcomply.records import BannerSearch, FirstLook, GateResult, LlmCallRecord, ScanRecord, VisionResult
 
 
 def make_record(scan_dir: Path) -> ScanRecord:
-	"""A finished scan folder with a few fact files, a log and a verdict."""
+	"""Creates a finished scan folder (fact files, a log, a verdict) and returns its record."""
 	scan_dir.mkdir()
 	(scan_dir / "scan_record.json").write_text("{}", encoding="utf-8")
 	(scan_dir / "screenshots").mkdir()
@@ -110,3 +110,13 @@ def test_links_and_odd_names_are_refused(tmp_path: Path) -> None:
 	(scan_dir / "link").symlink_to(tmp_path)
 	with pytest.raises(ValueError, match="link"):
 		list_sealed_files(scan_dir)
+
+
+def test_manifest_names_the_vision_call(tmp_path: Path) -> None:
+	record = make_record(tmp_path / "scan")
+	vision = VisionResult(model="test:vision", prompt_hash="def", prompt="")
+	record.banner = BannerSearch(started_at=datetime.now(UTC), vision=vision, banner_unsure="not_available")
+	seal_scan_folder(record, WebComplySettings(vision_model="test:vision"), "145.0.1")
+	manifest = json.loads((record.scan_dir / "manifest.json").read_text(encoding="utf-8"))
+	assert manifest["llm_steps"][-1] == {"step": "vision check V6", "model": "test:vision", "prompt_hash": "def"}
+	assert manifest["settings"]["vision_model"] == "test:vision"

@@ -4,10 +4,13 @@ from pathlib import Path
 
 import pytest
 from playwright.async_api import Browser
+from pydantic_ai.messages import ModelMessage, ModelResponse
+from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from webcomply.config import ScannerSetup, WebComplySettings
 from webcomply.pipeline import create_scan_record, finish_site, scan, scan_batch
 from webcomply.records import FirstLook, GateResult
+from webcomply.vision_llm import create_vision_agent
 
 
 def test_create_scan_record(tmp_path: Path) -> None:
@@ -71,7 +74,7 @@ async def test_scan_records_first_look(browser: Browser, site_url: str, settings
 	assert record.first_look.status == 200
 	assert not (record.scan_dir / "result.json").exists()  # saw the real site: no verdict from node 4
 	assert record.banner is not None  # node 5 ran on the valid page
-	assert record.banner.hit is None  # ok.html has no banner
+	assert record.banner.hit is None
 	assert not (record.scan_dir / "screenshots" / "04_banner.png").exists()
 
 
@@ -88,6 +91,25 @@ async def test_scan_finds_the_banner(browser: Browser, site_url: str, settings: 
 	assert "accessibility/01_page.yaml" in sums
 	manifest = json.loads((record.scan_dir / "manifest.json").read_text(encoding="utf-8"))
 	assert manifest["cmp_rules"] == "autoconsent v18.9.0"
+
+
+@pytest.mark.browser
+async def test_no_vision_check_when_the_search_found_a_banner(
+	browser: Browser, site_url: str, settings: WebComplySettings
+) -> None:
+	received: list[list[ModelMessage]] = []
+
+	def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+		received.append(messages)
+		raise RuntimeError("the vision check must not run")
+
+	setup = ScannerSetup(settings=settings, vision_agent=create_vision_agent(FunctionModel(answer)))
+	record = await scan(f"{site_url}/banner.html", setup, browser)
+	assert record.banner is not None
+	assert record.banner.hit is not None
+	assert record.banner.vision is None
+	assert record.banner.banner_unsure is None
+	assert received == []
 
 
 @pytest.mark.browser

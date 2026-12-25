@@ -77,8 +77,8 @@ async def wait_for_state(page: Page, state: LoadState, timeout_s: float) -> bool
 
 
 def list_redirect_chain(session: BrowserSession) -> list[str]:
-	"""Every address the main page was sent to (server steps, then script redirects), ending with the address the
-	guard refused, if any. Built from the recorder, so it is also there when loading failed."""
+	"""Every address the main page was sent to in the current look, ending with the address the guard refused, if
+	any. Also filled when loading failed."""
 	chain = list(session.recorder.look_route)
 	blocked_url = session.guard.blocked_url
 	if blocked_url is not None and (not chain or chain[-1] != blocked_url):
@@ -111,7 +111,7 @@ async def visit(session: BrowserSession, url: str, settings: WebComplySettings, 
 		log.debug("navigation error: %s", error.message)
 		first_look.error = describe_navigation_error(error, settings.timeout_s)
 	first_look.redirect_chain = list_redirect_chain(session)
-	if session.guard.blocked_reason is not None:  # refused address, before or after loading
+	if session.guard.blocked_reason is not None:
 		first_look.error = session.guard.blocked_reason
 	if first_look.error is not None or response is None:
 		return first_look
@@ -123,9 +123,8 @@ async def visit(session: BrowserSession, url: str, settings: WebComplySettings, 
 
 
 async def look_again(session: BrowserSession, url: str, settings: WebComplySettings) -> FirstLook:
-	"""A new first look at the page as it is now, without opening it (node 3, after a captcha): wait for the load
-	event and a quiet network like a normal load, then note status and address. The recorder must already have
-	started the new look (`NetworkRecorder.start_look`), so the redirect chain and requests begin there."""
+	"""Node 3, after a captcha: a new first look at the page as it is now, without opening it again. The recorder
+	must already have started the new look (`NetworkRecorder.start_look`)."""
 	page = session.page
 	first_look = FirstLook(attempts=1)
 	first_look.load_event_fired = await wait_for_state(page, "load", settings.timeout_s)

@@ -38,6 +38,7 @@ CAPTCHA_RELOAD_FILES = PageFiles("captcha_reload.html.txt", "screenshots/02_capt
 AFTER_CAPTCHA_FILES = PageFiles("after_captcha.html.txt", "screenshots/03_after_captcha.png", "captcha-")
 # Node 5: the screen when the banner detector found a banner.
 BANNER_SCREENSHOT = "screenshots/04_banner.png"
+VISION_SCREENSHOT = "screenshots/05_vision.png"  # the screen sent to the vision check (node 7)
 # Node 5: the accessibility tree of each frame at the end of the banner search; place is `page` or `frame`.
 ACCESSIBILITY_FILE = "accessibility/{number:02d}_{place}.yaml"
 
@@ -91,14 +92,14 @@ async def save_downloads(recorder: NetworkRecorder, scan_dir: Path, prefix: str 
 
 
 def write_record(record: ScanRecord) -> Path:
-	"""Write the whole record as `scan_record.json`, for every scan, also one whose page could not be opened."""
+	"""Write the whole record as `scan_record.json`."""
 	path = record.scan_dir / RECORD_FILE
 	path.write_text(record.model_dump_json(indent=2), encoding="utf-8")
 	return path
 
 
 def write_result(result: ScanResult, scan_dir: Path) -> Path:
-	"""Write the verdict as `result.json`. It can be written again (judged anew) without touching the evidence."""
+	"""Write the verdict as `result.json`, outside the sealed evidence."""
 	path = scan_dir / RESULT_FILE
 	path.write_text(result.model_dump_json(indent=2), encoding="utf-8")
 	return path
