@@ -181,7 +181,7 @@ OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer your-token   # if your tool need
 # OTEL_SDK_DISABLED=true                                      # pause traces without deleting the lines above
 ```
 
-WebComply then sends a trace of every LLM call (gate, vision check, startup check) in OpenTelemetry format (OTLP over HTTP), so any OTel tool can show it: Jaeger, Phoenix, Logfire, Langfuse, Grafana, Datadog, … At the start of a run the terminal says where traces go (`LLM traces are sent to …`). Traces include the prompts and answers, which hold text from the scanned pages; screenshots are never sent. Without an endpoint nothing is sent.
+WebComply then sends a trace of every LLM call (gate, vision check, startup check) in OpenTelemetry format (OTLP over HTTP), so any OTel tool can show it: Jaeger, Phoenix, Logfire, Langfuse, Grafana, Datadog, … At the start of a run the terminal says where traces go (`LLM traces are sent to …`). With AI off (`--no-ai`) there are no LLM calls, so traces don't start at all. Traces include the prompts and answers, which hold text from the scanned pages; screenshots are never sent. Without an endpoint nothing is sent.
 
 Traces are sent in batches, and the last ones when the run ends. If the tool can't be reached, a few export warnings appear after `Scan saved to …`; the scan and its records are not affected.
 

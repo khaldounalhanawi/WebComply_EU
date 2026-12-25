@@ -277,9 +277,14 @@ def test_batch_defers_captcha_sites(tmp_path: Path, site_url: str, monkeypatch: 
 
 
 @pytest.mark.browser
-async def test_run_index_holds_the_llm_usage_with_the_startup_check(site_url: str, settings: WebComplySettings) -> None:
+async def test_run_index_holds_the_llm_usage_with_the_startup_check(
+	site_url: str, settings: WebComplySettings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+	started = []
+	monkeypatch.setattr("webcomply.cli.start_traces", lambda: started.append(True))
 	setup = ScannerSetup(settings=settings, gate_agent=create_gate_agent(TestModel()))
 	await scan_with_browser([f"{site_url}/ok.html"], setup, [])
+	assert started == [True]
 	index_file = next((settings.scans_dir / "runs").glob("*.json"))
 	run = json.loads(index_file.read_text(encoding="utf-8"))
 	assert [(row["step"], row["model"], row["calls"]) for row in run["llm_usage"]] == [
@@ -288,3 +293,13 @@ async def test_run_index_holds_the_llm_usage_with_the_startup_check(site_url: st
 	]
 	assert run["llm_total"]["requests"] == 2
 	assert run["llm_total"]["input_tokens"] > 0
+
+
+@pytest.mark.browser
+async def test_traces_do_not_start_with_ai_off(
+	site_url: str, settings: WebComplySettings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+	started = []
+	monkeypatch.setattr("webcomply.cli.start_traces", lambda: started.append(True))
+	await scan_with_browser([f"{site_url}/ok.html"], ScannerSetup(settings=settings), [])
+	assert started == []

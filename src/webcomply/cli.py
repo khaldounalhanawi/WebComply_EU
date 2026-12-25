@@ -178,8 +178,10 @@ def find_prompter(setup: ScannerSetup) -> CaptchaPrompter | None:
 
 
 async def scan_with_browser(urls: list[str], setup: ScannerSetup, rejected: list[RejectedLine]) -> list[ScanRecord]:
-	"""Check the LLM, then start one browser for the whole run and scan the sites in it. The startup check's tokens
-	count toward the run's LLM usage."""
+	"""Start LLM traces when AI is on, check the LLM, then start one browser for the whole run and scan the sites in
+	it. The startup check is traced and counts toward the run's LLM usage."""
+	if setup.gate_agent is not None:
+		start_traces()
 	with count_run_usage():
 		setup = await probe_ai(setup)
 		prompter = find_prompter(setup)
@@ -232,12 +234,11 @@ def show_important_notes(records: list[ScanRecord]) -> None:
 
 @app.callback()
 def configure(verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Show debug output.")] = False) -> None:
-	"""Set up logging, load `.env` into the environment and start LLM traces (if an OTLP endpoint is set) before any
-	command runs. pydantic-settings reads `.env` itself, but provider keys (ANTHROPIC_API_KEY, ...) and the
-	OpenTelemetry variables are read from the environment only."""
+	"""Set up logging and load `.env` into the environment before any command runs. pydantic-settings reads `.env`
+	itself, but provider keys (ANTHROPIC_API_KEY, ...) and the OpenTelemetry variables are read from the environment
+	only."""
 	setup_logging(verbose)
 	load_dotenv(".env")  # never overrides variables that are already set
-	start_traces()
 
 
 @app.command("scan")
