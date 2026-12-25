@@ -20,7 +20,8 @@ class ScanLogHandler(logging.Handler):
 
 
 def setup_logging(verbose: bool = False) -> None:
-	"""Console via rich (INFO, or DEBUG with `verbose`) and a DEBUG `scan.log` in each scan folder."""
+	"""Console via rich (INFO, or DEBUG with `verbose`) and a DEBUG `scan.log` in each scan folder. Only our own
+	`webcomply.*` loggers go down to DEBUG; libraries log only warnings and errors."""
 	console = RichHandler(show_path=False, rich_tracebacks=True)
 	console.setFormatter(logging.Formatter("%(message)s"))
 	console.setLevel(logging.DEBUG if verbose else logging.INFO)
@@ -29,7 +30,8 @@ def setup_logging(verbose: bool = False) -> None:
 	root = logging.getLogger()
 	own_handlers = [h for h in root.handlers if isinstance(h, RichHandler | ScanLogHandler)]
 	for old in own_handlers:
-		root.removeHandler(old)  # calling twice must not log every line twice
+		root.removeHandler(old)
 	root.addHandler(console)
 	root.addHandler(scan_file)
-	root.setLevel(logging.DEBUG)
+	root.setLevel(logging.WARNING)
+	logging.getLogger("webcomply").setLevel(logging.DEBUG)
