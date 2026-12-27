@@ -9,13 +9,12 @@ from webcomply.gate_llm import (
 	GATE_SETTINGS,
 	INSTRUCTIONS,
 	PROMPT_HASH,
-	STEP,
 	TEXT_BUDGET,
 	ask_gate_llm,
 	build_prompt,
 	create_gate_agent,
 )
-from webcomply.llm import PING_SETTINGS, count_run_usage
+from webcomply.llm import PING_SETTINGS
 from webcomply.records import FirstLook
 
 
@@ -158,17 +157,15 @@ async def test_malformed_answer_counts_as_failure() -> None:
 	assert llm_call.error is not None
 
 
-async def test_usage_counts_every_attempt_and_goes_into_the_run_totals() -> None:
+async def test_usage_counts_every_attempt() -> None:
 	answers = [{"label": "maybe", "short_reason": "bad label"}, {"label": "normal", "short_reason": "ok"}]
 
 	def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
 		part = ToolCallPart(info.output_tools[0].name, answers.pop(0))
 		return ModelResponse(parts=[part], usage=RequestUsage(input_tokens=300, output_tokens=20))
 
-	with count_run_usage() as totals:
-		llm_call = await ask_gate_llm(create_gate_agent(FunctionModel(answer)), make_first_look())
+	llm_call = await ask_gate_llm(create_gate_agent(FunctionModel(answer)), make_first_look())
 	assert llm_call.label == "normal"
 	assert llm_call.usage.requests == 2
 	assert llm_call.usage.input_tokens == 600
 	assert llm_call.usage.output_tokens == 40
-	assert [(row.step, row.calls, row.usage.requests) for row in totals] == [(STEP, 1, 2)]

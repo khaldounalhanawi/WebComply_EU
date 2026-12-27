@@ -166,8 +166,14 @@ def apply_llm_answer(gate: GateResult, llm_call: LlmCallRecord, first_look: Firs
 async def run_gate(first_look: FirstLook, agent: GateAgent | None) -> GateResult:
 	"""Node 2: plain checks V1–V4, then the text LLM (V5) on pages they left valid. `agent` None: AI is off."""
 	gate = check_validity(first_look)
-	if gate.status != "valid":
-		return gate
+	if gate.status == "valid":
+		gate = await check_with_llm(gate, first_look, agent)
+	log_gate(gate)
+	return gate
+
+
+async def check_with_llm(gate: GateResult, first_look: FirstLook, agent: GateAgent | None) -> GateResult:
+	"""V5 on a page V1–V4 left valid: off, skipped on a page that looks real, or the LLM's answer applied."""
 	if agent is None:
 		reason = f"{gate.reason}; V5 off: the LLM check did not run"
 		return gate.model_copy(update={"gate_unsure": True, "reason": reason})

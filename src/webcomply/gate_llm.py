@@ -11,12 +11,11 @@ from pydantic_ai.models import Model
 from pydantic_ai.models.anthropic import AnthropicModelSettings
 from pydantic_ai.usage import RunUsage
 
-from webcomply.llm import DELIMITER, HIDDEN_CHARS, NO_THINKING, describe_llm_error, describe_model, note_usage
+from webcomply.llm import DELIMITER, HIDDEN_CHARS, NO_THINKING, describe_llm_error, describe_model, measure_usage
 from webcomply.records import FirstLook, LlmCallRecord
 
 log = logging.getLogger(__name__)
 
-STEP = "gate V5"
 TEXT_BUDGET = 2000  # characters of website text sent: overlay text first, then the start of the page text
 TITLE_BUDGET = 200
 REASON_BUDGET = 100
@@ -105,5 +104,5 @@ async def ask_gate_llm(agent: GateAgent, first_look: FirstLook) -> LlmCallRecord
 		llm_call.short_reason = reason[:REASON_BUDGET]
 		llm_call.error = None
 		break
-	llm_call.usage = note_usage(STEP, model, usage, started)
+	llm_call.usage = measure_usage(usage, started)
 	return llm_call

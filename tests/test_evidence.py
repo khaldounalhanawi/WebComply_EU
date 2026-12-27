@@ -8,8 +8,17 @@ from pathlib import Path
 import pytest
 
 from webcomply.config import WebComplySettings
-from webcomply.evidence import list_sealed_files, seal_scan_folder
-from webcomply.records import BannerSearch, FirstLook, GateResult, LlmCallRecord, ScanRecord, VisionResult
+from webcomply.evidence import list_llm_steps, list_sealed_files, seal_scan_folder
+from webcomply.records import (
+	BannerSearch,
+	CaptchaOutcome,
+	CaptchaStep,
+	FirstLook,
+	GateResult,
+	LlmCallRecord,
+	ScanRecord,
+	VisionResult,
+)
 
 
 def make_record(scan_dir: Path) -> ScanRecord:
@@ -80,7 +89,7 @@ def test_manifest_records_the_conditions(tmp_path: Path) -> None:
 	assert manifest["viewport"] == "1366x768"
 	assert manifest["settings"]["gate_model"] == "test:model"
 	assert "scans_dir" not in manifest["settings"]  # only settings that shape what the scan sees
-	assert manifest["llm_steps"] == [{"step": "gate V5", "model": "test:model", "prompt_hash": "abc"}]
+	assert manifest["llm_steps"] == [{"step": "gate V5 (judged)", "model": "test:model", "prompt_hash": "abc"}]
 	assert manifest["human_assisted"] is False
 	assert manifest["cmp_rules"] is None  # this record has no banner search
 
@@ -120,3 +129,43 @@ def test_manifest_names_the_vision_call(tmp_path: Path) -> None:
 	manifest = json.loads((record.scan_dir / "manifest.json").read_text(encoding="utf-8"))
 	assert manifest["llm_steps"][-1] == {"step": "vision check V6", "model": "test:vision", "prompt_hash": "def"}
 	assert manifest["settings"]["vision_model"] == "test:vision"
+
+
+def make_gate(prompt_hash: str) -> GateResult:
+	llm_call = LlmCallRecord(model="test:model", prompt_hash=prompt_hash, prompt="", label="captcha")
+	return GateResult(status="captcha", reason="V5: captcha", llm=llm_call)
+
+
+@pytest.mark.parametrize(
+	("outcome", "looks", "labels"),
+	[
+		("skipped", 1, ["first look: captcha; not loaded again"]),
+		("no_captcha_on_reload", 2, ["first look: captcha", "fresh load: captcha gone on its own; judged"]),
+		(
+			"not_solved_in_time",
+			2,
+			["first look: captcha", "fresh load: captcha still there; human asked, not solved; judged"],
+		),
+		(
+			"solved",
+			3,
+			[
+				"first look: captcha",
+				"fresh load: captcha still there; human asked to solve it",
+				"after the human step; judged",
+			],
+		),
+	],
+)
+def test_manifest_lists_each_gate_call_of_a_captcha_site_once(
+	tmp_path: Path, outcome: CaptchaOutcome, looks: int, labels: list[str]
+) -> None:
+	record = make_record(tmp_path / "scan")
+	gates = [make_gate("a"), make_gate("b"), make_gate("c")][:looks]
+	record.gate = gates[-1]
+	record.captcha = CaptchaStep(outcome=outcome, first_gate=gates[0])
+	if looks == 3:
+		record.captcha.reload_gate = gates[1]
+	steps = list_llm_steps(record)
+	assert [step.step for step in steps] == [f"gate V5 ({label})" for label in labels]
+	assert [step.prompt_hash for step in steps] == ["a", "b", "c"][:looks]

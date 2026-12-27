@@ -4,7 +4,17 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from webcomply.config import WebComplySettings
-from webcomply.records import LlmStepUsage, LlmUsage, ScanRecord, ScanResult
+from webcomply.records import (
+	BannerSearch,
+	CaptchaStep,
+	GateResult,
+	LlmCallRecord,
+	LlmStepUsage,
+	LlmUsage,
+	ScanRecord,
+	ScanResult,
+	VisionResult,
+)
 from webcomply.run_index import RejectedLine, add_aborted_site, add_site, end_run, start_run
 
 
@@ -73,6 +83,7 @@ def test_sites_are_added_as_they_finish(tmp_path: Path) -> None:
 		"reason_code": None,
 		"seal_hash": "abc",
 		"folder": "a.example",
+		"llm_usage": [],
 	}
 	assert sites[1]["status"] == "INCONCLUSIVE"
 	assert sites[1]["reason_code"] == "bot_wall"
@@ -83,21 +94,47 @@ def test_sites_are_added_as_they_finish(tmp_path: Path) -> None:
 		"reason_code": None,
 		"seal_hash": None,
 		"folder": None,
+		"llm_usage": [],
 	}
 
 
-def test_llm_usage_added_during_the_run_is_written_with_its_total(tmp_path: Path, caplog) -> None:
-	llm_usage = [LlmStepUsage(step="startup check", model="a:model", calls=1, usage=LlmUsage(requests=1))]
-	run = start_run(WebComplySettings(scans_dir=tmp_path), [], llm_usage)
-	gate_usage = LlmUsage(requests=3, input_tokens=1500, output_tokens=90, duration_s=2.5)
-	llm_usage.append(LlmStepUsage(step="gate V5", model="a:model", calls=2, usage=gate_usage))
+def make_gate(model: str, requests: int) -> GateResult:
+	llm_call = LlmCallRecord(model=model, prompt_hash="h", prompt="p", usage=LlmUsage(requests=requests))
+	return GateResult(status="captcha", reason="V5: captcha", llm=llm_call)
+
+
+def test_llm_usage_is_added_up_from_each_site_with_its_total(tmp_path: Path, caplog) -> None:
+	startup_usage = [LlmStepUsage(step="startup check", model="a:model", calls=1, usage=LlmUsage(requests=1))]
+	run = start_run(WebComplySettings(scans_dir=tmp_path), [], startup_usage)
+	solved = make_record(tmp_path, "a.example")
+	solved.captcha = CaptchaStep(outcome="solved", first_gate=make_gate("a:model", 1))
+	solved.captcha.reload_gate = make_gate("a:model", 1)
+	solved.gate = make_gate("a:model", 2)
+	vision_usage = LlmUsage(requests=1, input_tokens=1500, output_tokens=90, duration_s=2.5)
+	vision = VisionResult(model="b:model", prompt_hash="h", prompt="p", usage=vision_usage)
+	solved.banner = BannerSearch(started_at=datetime.now(UTC), vision=vision)
+	skipped = make_record(tmp_path, "b.example")
+	skipped.gate = make_gate("a:model", 1)
+	skipped.captcha = CaptchaStep(outcome="skipped", first_gate=skipped.gate)
+	add_site(run, solved, "abc", None)
+	add_aborted_site(run, skipped)
 	with caplog.at_level(logging.INFO, logger="webcomply.run_index"):
 		end_run(run)
 	saved = read_index(run.path)
-	assert [row["step"] for row in saved["llm_usage"]] == ["startup check", "gate V5"]
-	assert saved["llm_total"] == {"requests": 4, "input_tokens": 1500, "output_tokens": 90, "duration_s": 2.5}
-	assert "LLM usage, gate V5 (a:model): 2 calls, 3 requests, 1,500 input / 90 output tokens, 2.5s" in caplog.text
-	assert "LLM usage in all: 4 requests, 1,500 input / 90 output tokens" in caplog.text
+	rows = [(row["step"], row["model"], row["calls"], row["usage"]["requests"]) for row in saved["llm_usage"]]
+	assert rows == [
+		("startup check", "a:model", 1, 1),
+		("gate V5", "a:model", 4, 5),  # the skipped site's one gate counted once
+		("vision check V6", "b:model", 1, 1),
+	]
+	assert saved["llm_total"] == {"requests": 7, "input_tokens": 1500, "output_tokens": 90, "duration_s": 2.5}
+	solved_rows = [(row["step"], row["calls"], row["usage"]["requests"]) for row in saved["sites"][0]["llm_usage"]]
+	assert solved_rows == [("gate V5", 3, 4), ("vision check V6", 1, 1)]
+	skipped_rows = [(row["step"], row["calls"]) for row in saved["sites"][1]["llm_usage"]]
+	assert skipped_rows == [("gate V5", 1)]
+	vision_line = "LLM usage, vision check V6 (b:model): 1 calls, 1 requests, 1,500 input / 90 output tokens, 2.5s"
+	assert vision_line in caplog.text
+	assert "LLM usage in all: 7 requests, 1,500 input / 90 output tokens" in caplog.text
 
 
 def test_a_run_without_llm_calls_has_an_empty_total(tmp_path: Path) -> None:

@@ -118,7 +118,7 @@ def apply_reload(record: ScanRecord, look: FirstLook, gate: GateResult, cookie_n
 	and `gate` describe the latest look; without a captcha on it, the scan goes on from there. `cookie_names`: set
 	by a challenge that cleared itself, not by the site."""
 	if record.gate is None or record.first_look is None:
-		return
+		raise ValueError("apply_reload needs the record's first look and gate")
 	outcome: CaptchaOutcome = "captcha_on_reload" if gate.status == "captcha" else "no_captcha_on_reload"
 	record.captcha = CaptchaStep(
 		outcome=outcome, first_gate=record.gate, captcha_looks=[record.first_look], cookies_from_captcha=cookie_names
@@ -241,8 +241,9 @@ def apply_human_step(record: ScanRecord, look: FirstLook, gate: GateResult) -> N
 	is judged on its own from here on. A captcha on it ends the site."""
 	step = record.captcha
 	if step is None or record.first_look is None:
-		return
+		raise ValueError("apply_human_step needs the record's captcha step and first look")
 	step.captcha_looks.append(record.first_look)
+	step.reload_gate = record.gate
 	record.first_look = look
 	record.gate = gate
 	if gate.status == "captcha":

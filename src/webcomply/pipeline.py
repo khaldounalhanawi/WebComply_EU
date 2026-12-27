@@ -11,7 +11,7 @@ from webcomply.banner_detector import search_for_banner
 from webcomply.browser import BrowserSession
 from webcomply.config import ScannerSetup, WebComplySettings
 from webcomply.evidence import seal_scan_folder
-from webcomply.gate import log_gate, run_gate
+from webcomply.gate import run_gate
 from webcomply.human_captcha import (
 	CaptchaPrompter,
 	CaptchaWatcher,
@@ -24,9 +24,8 @@ from webcomply.human_captcha import (
 	wait_after_reload,
 )
 from webcomply.inconclusive import build_inconclusive
-from webcomply.llm import count_run_usage
 from webcomply.loader import load_site, log_first_look
-from webcomply.records import FirstLook, ScanRecord
+from webcomply.records import FirstLook, LlmStepUsage, ScanRecord
 from webcomply.run_index import RejectedLine, RunIndex, add_aborted_site, add_site, end_run, start_run
 from webcomply.snapshot import log_snapshot, take_snapshot
 from webcomply.urls import find_site_domain
@@ -80,7 +79,6 @@ async def look_at_site(browser: Browser, record: ScanRecord, setup: ScannerSetup
 		note_look(first_look, record.scan_dir, files)
 		record.first_look = first_look
 		record.gate = await run_gate(first_look, setup.gate_agent)
-		log_gate(record.gate)
 		await detect_banner(session.page, record, setup)
 		await save_downloads(session.recorder, record.scan_dir, files.har_prefix)
 	finally:
@@ -163,7 +161,6 @@ async def solve_with_human(
 		return
 	note_look(look, record.scan_dir, AFTER_CAPTCHA_FILES)
 	gate = await run_gate(look, setup.gate_agent)
-	log_gate(gate)
 	apply_human_step(record, look, gate)
 
 
@@ -184,7 +181,6 @@ async def reload_captcha_site(
 			look, cookie_names = cleared
 		note_look(look, record.scan_dir, files)
 		gate = await run_gate(look, setup.gate_agent)
-		log_gate(gate)
 		apply_reload(record, look, gate, cookie_names)
 		if gate.status == "captcha":
 			await solve_with_human(session, record, setup, prompter)
@@ -251,28 +247,28 @@ async def pause_between_sites(pause_s: float) -> None:
 	await asyncio.sleep(pause_s)
 
 
-async def scan_batch(
+async def scan_multiple(
 	urls: list[str],
 	setup: ScannerSetup,
 	browser: Browser,
 	prompter: CaptchaPrompter | None = None,
 	rejected: list[RejectedLine] | None = None,
+	startup_usage: list[LlmStepUsage] | None = None,
 ) -> list[ScanRecord]:
 	"""Scan clean URLs one after another, pausing `pause_s` between sites; captcha sites are handled at the end
-	(node 3). Writes the run index `scans/runs/<run_id>.json` with the `rejected` lines of the URL file. Returns the
-	records of all sites not aborted."""
-	with count_run_usage() as llm_usage:
-		run = start_run(setup.settings, rejected or [], llm_usage)
-		log.info("run %s: index at %s", run.run_id, run.path)
-		records = []
-		for index, url in enumerate(urls):
-			if index > 0:
-				await pause_between_sites(setup.settings.pause_s)
-			log.info("site %d of %d", index + 1, len(urls))
-			records.append(await scan(url, setup, browser, run))
-		captcha_records = [record for record in records if record.gate is not None and record.gate.status == "captcha"]
-		aborted = set()
-		if captcha_records:
-			aborted = await handle_captcha_sites(captcha_records, setup, browser, prompter, run)
-		end_run(run)
+	(node 3). Writes the run index `scans/runs/<run_id>.json` with the `rejected` lines of the URL file and the LLM
+	usage of the startup check. Returns the records of all sites not aborted."""
+	run = start_run(setup.settings, rejected or [], startup_usage)
+	log.info("run %s: index at %s", run.run_id, run.path)
+	records = []
+	for index, url in enumerate(urls):
+		if index > 0:
+			await pause_between_sites(setup.settings.pause_s)
+		log.info("site %d of %d", index + 1, len(urls))
+		records.append(await scan(url, setup, browser, run))
+	captcha_records = [record for record in records if record.gate is not None and record.gate.status == "captcha"]
+	aborted = set()
+	if captcha_records:
+		aborted = await handle_captcha_sites(captcha_records, setup, browser, prompter, run)
+	end_run(run)
 	return [record for record in records if record.scan_id not in aborted]

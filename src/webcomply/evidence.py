@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from webcomply.active_scan import LOG_FILE
 from webcomply.browser import LOCALE, TIMEZONE, VIEWPORT
 from webcomply.config import WebComplySettings
-from webcomply.records import CaptchaOutcome, ScanRecord
+from webcomply.records import CaptchaOutcome, GateResult, ScanRecord
 from webcomply.writer import RESULT_FILE
 
 MANIFEST_FILE = "manifest.json"
@@ -85,17 +85,30 @@ def find_versions(browser_version: str) -> SoftwareVersions:
 	)
 
 
+def label_gate_calls(record: ScanRecord) -> list[tuple[str, GateResult | None]]:
+	"""Each gate answer of the scan with its label, oldest first; the look marked `judged` is the one the verdict
+	rests on."""
+	captcha = record.captcha
+	if captcha is None:
+		return [("gate V5 (judged)", record.gate)]
+	if captcha.first_gate is record.gate:
+		return [("gate V5 (first look: captcha; not loaded again)", record.gate)]
+	first = ("gate V5 (first look: captcha)", captcha.first_gate)
+	if captcha.outcome == "no_captcha_on_reload":
+		return [first, ("gate V5 (fresh load: captcha gone on its own; judged)", record.gate)]
+	if captcha.reload_gate is None:
+		return [first, ("gate V5 (fresh load: captcha still there; human asked, not solved; judged)", record.gate)]
+	asked = ("gate V5 (fresh load: captcha still there; human asked to solve it)", captcha.reload_gate)
+	return [first, asked, ("gate V5 (after the human step; judged)", record.gate)]
+
+
 def list_llm_steps(record: ScanRecord) -> list[LlmStep]:
-	"""The LLM calls behind the facts: the gate's V5 on the first look of a captcha site, and on the latest look; the
-	vision check (node 7)."""
+	"""The LLM calls behind the facts: the gate's V5 on every look (see `label_gate_calls`), and the vision check
+	(node 7)."""
 	steps = []
-	if record.captcha is not None and record.captcha.first_gate.llm is not None:
-		first = record.captcha.first_gate.llm
-		step = "gate V5 (look that showed the captcha)"
-		steps.append(LlmStep(step=step, model=first.model, prompt_hash=first.prompt_hash))
-	if record.gate is not None and record.gate.llm is not None:
-		latest = record.gate.llm
-		steps.append(LlmStep(step="gate V5", model=latest.model, prompt_hash=latest.prompt_hash))
+	for label, gate in label_gate_calls(record):
+		if gate is not None and gate.llm is not None:
+			steps.append(LlmStep(step=label, model=gate.llm.model, prompt_hash=gate.llm.prompt_hash))
 	if record.banner is not None and record.banner.vision is not None:
 		vision = record.banner.vision
 		steps.append(LlmStep(step="vision check V6", model=vision.model, prompt_hash=vision.prompt_hash))

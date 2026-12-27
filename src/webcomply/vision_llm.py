@@ -14,12 +14,11 @@ from pydantic_ai.usage import RunUsage
 
 from webcomply.banner_words import ANSWER_WORDS, TOPIC_WORDS
 from webcomply.gate import SHORT_PAGE_CHARS, looks_real
-from webcomply.llm import DELIMITER, HIDDEN_CHARS, NO_THINKING, describe_llm_error, describe_model, note_usage
+from webcomply.llm import DELIMITER, HIDDEN_CHARS, NO_THINKING, describe_llm_error, describe_model, measure_usage
 from webcomply.records import FirstLook, TreeSent, VisionAnswer, VisionResult, VisionUnsure
 
 log = logging.getLogger(__name__)
 
-STEP = "vision check V6"
 TREE_BUDGET = 8000  # characters of accessibility tree sent, page first, then frames (user)
 REASON_BUDGET = 100
 ATTEMPTS = 2  # one retry, then the scan goes on with "not available"
@@ -255,5 +254,5 @@ async def ask_vision_llm(
 		log.warning("vision LLM failed (attempt %d of %d): %s", attempt, ATTEMPTS, result.error)
 	if result.answer is None:
 		result.unsure = "not_available"
-	result.usage = note_usage(STEP, result.model, usage, started)
+	result.usage = measure_usage(usage, started)
 	return result

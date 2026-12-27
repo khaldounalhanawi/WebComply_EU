@@ -182,6 +182,7 @@ class CaptchaStep(BaseModel):
 	# no captcha; captcha_after_human: "captcha still there after the human step"; not_solved_in_time: the wait ran
 	# out; window_closed: the person closed the browser window during the wait
 	first_gate: GateResult  # the gate's answer that sent the site here (vendor, reason)
+	reload_gate: GateResult | None = None  # the gate's answer on the fresh load, when a human was asked after it
 	captcha_looks: list[FirstLook] = []  # earlier looks that showed the captcha, oldest first
 	human_assisted: bool = False  # a person was asked to solve it; stays true when the page after it is valid
 	started_at: datetime | None = None  # when the person was asked (UTC)

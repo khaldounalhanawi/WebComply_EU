@@ -109,6 +109,6 @@ Each LLM step records what it was given and what it said. For the gate this is `
 3. A typed Pydantic answer with fixed labels, including an "unclear" option. Temperature 0. Small output limit, a timeout, no SDK retries.
 4. Website content goes between delimiters and is described as untrusted in the instructions.
 5. A failure never breaks the scan: retry once, then mark the result unsure and say why.
-6. Record model, prompt hash, input, answer and usage (`LlmUsage`, through `note_usage`, which also adds it to the run's totals) in the scan record.
+6. Record model, prompt hash, input, answer and usage (`LlmUsage`, through `measure_usage`) in the scan record, and add it to `list_site_usage` (`run_index.py`), so the call shows on the site's line of the run index and counts toward the run's totals.
 7. Test with stand-in models, including a prompt-injection case.
 8. Update this document.

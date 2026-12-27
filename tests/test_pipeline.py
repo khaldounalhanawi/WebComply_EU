@@ -8,7 +8,7 @@ from pydantic_ai.messages import ModelMessage, ModelResponse
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from webcomply.config import ScannerSetup, WebComplySettings
-from webcomply.pipeline import create_scan_record, finish_site, scan, scan_batch
+from webcomply.pipeline import create_scan_record, finish_site, scan, scan_multiple
 from webcomply.records import FirstLook, GateResult
 from webcomply.vision_llm import create_vision_agent
 
@@ -129,11 +129,11 @@ async def test_unreachable_site_still_gives_record(
 
 
 @pytest.mark.browser
-async def test_scan_batch_scans_each_url_in_one_browser(
+async def test_scan_multiple_scans_each_url_in_one_browser(
 	browser: Browser, site_url: str, settings: WebComplySettings
 ) -> None:
 	urls = [f"{site_url}/ok.html", f"{site_url}/missing.html"]
-	records = await scan_batch(urls, ScannerSetup(settings=settings), browser)
+	records = await scan_multiple(urls, ScannerSetup(settings=settings), browser)
 	statuses = [record.first_look.status for record in records if record.first_look]
 	assert statuses == [200, 404]
 	index_files = list((settings.scans_dir / "runs").glob("*.json"))

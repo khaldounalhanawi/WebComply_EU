@@ -18,7 +18,7 @@ from webcomply.human_captcha import (
 	mark_captcha_sites,
 	note_unsolved,
 )
-from webcomply.pipeline import scan_batch
+from webcomply.pipeline import scan_multiple
 from webcomply.records import FirstLook, GateResult, ScanRecord
 from webcomply.urls import read_url_file
 from webcomply.writer import delete_scan_folder
@@ -171,7 +171,7 @@ async def test_captcha_site_is_loaded_again_at_the_end(
 ) -> None:
 	urls = [f"{site_url}/challenge-once?id=end", f"{site_url}/ok.html"]
 	prompter = FakePrompter(True)
-	records = await scan_batch(urls, ScannerSetup(settings=settings), browser, prompter)
+	records = await scan_multiple(urls, ScannerSetup(settings=settings), browser, prompter)
 	captcha_record = records[0]
 	assert prompter.counts == [1]
 	assert captcha_record.gate is not None
@@ -198,7 +198,7 @@ async def test_unsolved_captcha_ends_after_the_deadline(
 ) -> None:
 	settings.captcha_wait_s = 1.5
 	prompter = FakePrompter(commands=["hello"])  # not a command: the wait goes on
-	records = await scan_batch([f"{site_url}/challenge"], ScannerSetup(settings=settings), browser, prompter)
+	records = await scan_multiple([f"{site_url}/challenge"], ScannerSetup(settings=settings), browser, prompter)
 	record = records[0]
 	assert prompter.asked == [f"{site_url}/challenge"]
 	assert record.gate is not None
@@ -227,7 +227,7 @@ async def test_deferred_captcha_site_is_not_loaded_again(
 	browser: Browser, site_url: str, settings: WebComplySettings
 ) -> None:
 	url = f"{site_url}/challenge"
-	records = await scan_batch([url], ScannerSetup(settings=settings), browser, FakePrompter(False))
+	records = await scan_multiple([url], ScannerSetup(settings=settings), browser, FakePrompter(False))
 	record = records[0]
 	assert record.captcha is not None
 	assert record.captcha.outcome == "deferred"
@@ -248,6 +248,7 @@ async def test_deferred_captcha_site_is_not_loaded_again(
 			"reason_code": "captcha_deferred",
 			"seal_hash": result["seal_hash"],
 			"folder": record.scan_dir.name,
+			"llm_usage": [],
 		}
 	]
 
@@ -257,7 +258,7 @@ async def test_skipped_captcha_site_is_inconclusive(
 	browser: Browser, site_url: str, settings: WebComplySettings
 ) -> None:
 	settings.captcha_mode = "skip"
-	records = await scan_batch([f"{site_url}/challenge"], ScannerSetup(settings=settings), browser, FakePrompter())
+	records = await scan_multiple([f"{site_url}/challenge"], ScannerSetup(settings=settings), browser, FakePrompter())
 	result = json.loads((records[0].scan_dir / "result.json").read_text(encoding="utf-8"))
 	assert result["status"] == "INCONCLUSIVE"
 	assert result["reason_code"] == "captcha_skipped"
@@ -267,7 +268,7 @@ async def test_skipped_captcha_site_is_inconclusive(
 @pytest.mark.browser
 async def test_valid_sites_get_no_captcha_step(browser: Browser, site_url: str, settings: WebComplySettings) -> None:
 	prompter = FakePrompter(True)
-	records = await scan_batch([f"{site_url}/ok.html"], ScannerSetup(settings=settings), browser, prompter)
+	records = await scan_multiple([f"{site_url}/ok.html"], ScannerSetup(settings=settings), browser, prompter)
 	assert records[0].captcha is None
 	assert prompter.counts == []  # nobody is bothered when no site needs a captcha
 
@@ -281,6 +282,7 @@ def test_human_step_that_solved_it(tmp_path: Path) -> None:
 	assert record.captcha is not None
 	assert record.captcha.outcome == "solved"
 	assert len(record.captcha.captcha_looks) == 2  # the first pass and the reload
+	assert record.captcha.reload_gate is CAPTCHA_GATE
 
 
 def test_captcha_after_the_human_step_ends_the_site(tmp_path: Path) -> None:
@@ -324,7 +326,7 @@ async def test_solved_captcha_gives_a_new_first_look(
 	settings.captcha_wait_s = 20
 	settings.traffic_wait_s = 1.5  # long enough for the real page's own cookie to arrive
 	prompter = FakePrompter(browser=browser, action=click_solve)
-	records = await scan_batch([f"{site_url}/captcha-solve"], ScannerSetup(settings=settings), browser, prompter)
+	records = await scan_multiple([f"{site_url}/captcha-solve"], ScannerSetup(settings=settings), browser, prompter)
 	record = records[0]
 	step = record.captcha
 	assert step is not None
@@ -354,7 +356,7 @@ async def test_challenge_that_reloads_itself_keeps_the_wait_going(
 	browser: Browser, site_url: str, settings: WebComplySettings
 ) -> None:
 	settings.captcha_wait_s = 3
-	records = await scan_batch(
+	records = await scan_multiple(
 		[f"{site_url}/challenge-reloads"], ScannerSetup(settings=settings), browser, FakePrompter()
 	)
 	step = records[0].captcha
@@ -368,7 +370,7 @@ async def test_challenge_that_reloads_itself_keeps_the_wait_going(
 async def test_done_without_navigation(browser: Browser, site_url: str, settings: WebComplySettings) -> None:
 	settings.captcha_wait_s = 20
 	prompter = FakePrompter(commands=["done"], browser=browser, action=reveal_page)
-	records = await scan_batch([f"{site_url}/captcha-solve"], ScannerSetup(settings=settings), browser, prompter)
+	records = await scan_multiple([f"{site_url}/captcha-solve"], ScannerSetup(settings=settings), browser, prompter)
 	record = records[0]
 	assert record.captcha is not None
 	assert record.captcha.outcome == "solved"
@@ -382,7 +384,7 @@ async def test_done_on_a_page_still_showing_the_captcha(
 	browser: Browser, site_url: str, settings: WebComplySettings
 ) -> None:
 	settings.captcha_wait_s = 20
-	records = await scan_batch(
+	records = await scan_multiple(
 		[f"{site_url}/challenge"], ScannerSetup(settings=settings), browser, FakePrompter(commands=["done"])
 	)
 	record = records[0]
@@ -395,7 +397,7 @@ async def test_done_on_a_page_still_showing_the_captcha(
 @pytest.mark.browser
 async def test_abort_keeps_nothing_of_the_site(browser: Browser, site_url: str, settings: WebComplySettings) -> None:
 	urls = [f"{site_url}/challenge", f"{site_url}/ok.html"]
-	records = await scan_batch(urls, ScannerSetup(settings=settings), browser, FakePrompter(commands=["abort"]))
+	records = await scan_multiple(urls, ScannerSetup(settings=settings), browser, FakePrompter(commands=["abort"]))
 	assert [record.url for record in records] == [f"{site_url}/ok.html"]
 	folders = [path for path in settings.scans_dir.iterdir() if path.is_dir() and path.name != "runs"]
 	assert folders == [records[0].scan_dir]  # the aborted site's folder is gone
@@ -410,7 +412,7 @@ async def test_abort_keeps_nothing_of_the_site(browser: Browser, site_url: str, 
 async def test_closing_the_window_ends_the_wait(browser: Browser, site_url: str, settings: WebComplySettings) -> None:
 	settings.captcha_wait_s = 20
 	prompter = FakePrompter(browser=browser, action=close_window)
-	records = await scan_batch([f"{site_url}/challenge"], ScannerSetup(settings=settings), browser, prompter)
+	records = await scan_multiple([f"{site_url}/challenge"], ScannerSetup(settings=settings), browser, prompter)
 	assert records[0].captcha is not None
 	assert records[0].captcha.outcome == "window_closed"
 
@@ -420,7 +422,7 @@ async def test_closing_the_window_during_a_check(browser: Browser, site_url: str
 	settings.captcha_wait_s = 20
 	prompter = FakePrompter(browser=browser, action=close_during_check)
 	urls = [f"{site_url}/challenge", f"{site_url}/ok.html"]
-	records = await scan_batch(urls, ScannerSetup(settings=settings), browser, prompter)
+	records = await scan_multiple(urls, ScannerSetup(settings=settings), browser, prompter)
 	step = records[0].captcha
 	assert step is not None
 	assert step.outcome == "window_closed"
@@ -434,7 +436,7 @@ async def test_challenge_that_clears_itself_after_the_reload(
 ) -> None:
 	prompter = FakePrompter()
 	urls = [f"{site_url}/challenge-clears?id=self"]
-	records = await scan_batch(urls, ScannerSetup(settings=settings), browser, prompter)
+	records = await scan_multiple(urls, ScannerSetup(settings=settings), browser, prompter)
 	record = records[0]
 	assert prompter.asked == []
 	step = record.captcha
@@ -448,3 +450,16 @@ async def test_challenge_that_clears_itself_after_the_reload(
 	assert urls[0] not in request_urls  # the look starts where the challenge moved on
 	assert record.gate is not None
 	assert record.gate.status == "valid"
+
+
+def test_reload_without_a_first_look_is_a_bug(tmp_path: Path) -> None:
+	record = make_record(tmp_path, "a.example")
+	record.first_look = None
+	with pytest.raises(ValueError, match="first look and gate"):
+		apply_reload(record, FirstLook(attempts=1, status=200), CAPTCHA_GATE, [])
+
+
+def test_human_step_without_a_captcha_step_is_a_bug(tmp_path: Path) -> None:
+	record = make_record(tmp_path, "a.example")
+	with pytest.raises(ValueError, match="captcha step"):
+		apply_human_step(record, FirstLook(attempts=1, status=200), CAPTCHA_GATE)

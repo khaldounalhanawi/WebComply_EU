@@ -186,7 +186,7 @@ async def test_user_chooses_to_go_on_without_ai(
 	monkeypatch.setattr("webcomply.cli.sys.stdin", FakeTerminal())
 	monkeypatch.setattr("webcomply.cli.typer.confirm", lambda *args, **kwargs: answer)
 	if goes_on:
-		checked = await probe_ai(setup)
+		checked, _ = await probe_ai(setup)
 		assert checked.gate_agent is None
 	else:
 		with pytest.raises(typer.Exit):
@@ -195,8 +195,9 @@ async def test_user_chooses_to_go_on_without_ai(
 
 async def test_working_llm_keeps_the_agent(settings: WebComplySettings) -> None:
 	setup = ScannerSetup(settings=settings, gate_agent=create_gate_agent(TestModel()))
-	checked = await probe_ai(setup)
+	checked, startup_usage = await probe_ai(setup)
 	assert checked.gate_agent is setup.gate_agent
+	assert [(row.step, row.model, row.calls) for row in startup_usage] == [("startup check", "test:test", 1)]
 
 
 def test_no_ai_flag_builds_no_vision_agent(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -221,8 +222,9 @@ async def test_vision_model_same_as_the_gate_is_not_pinged_twice(settings: WebCo
 	settings.vision_model = settings.gate_model
 	vision_agent = create_vision_agent("anthropic:claude-haiku-5-5")  # would fail if pinged: requests are blocked
 	setup = ScannerSetup(settings=settings, gate_agent=create_gate_agent(TestModel()), vision_agent=vision_agent)
-	checked = await probe_ai(setup)
+	checked, startup_usage = await probe_ai(setup)
 	assert checked.vision_agent is vision_agent
+	assert len(startup_usage) == 1
 
 
 def test_captcha_option_overrides_setting(monkeypatch: pytest.MonkeyPatch) -> None:

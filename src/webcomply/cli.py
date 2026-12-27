@@ -15,12 +15,12 @@ from webcomply.cmp_rules import CmpRulesError
 from webcomply.config import CaptchaMode, ScannerSetup, WebComplySettings
 from webcomply.gate_llm import create_gate_agent
 from webcomply.human_captcha import CaptchaPrompter
-from webcomply.llm import count_run_usage, ping_model
+from webcomply.llm import describe_model, ping_model
 from webcomply.loader import describe_redirect
 from webcomply.logging_setup import setup_logging
-from webcomply.pipeline import scan_batch
-from webcomply.records import ScanRecord
-from webcomply.run_index import RejectedLine
+from webcomply.pipeline import scan_multiple
+from webcomply.records import LlmStepUsage, ScanRecord
+from webcomply.run_index import PING_STEP, RejectedLine
 from webcomply.telemetry import start_traces
 from webcomply.urls import clean_url, read_url_file
 from webcomply.vision_llm import create_vision_agent
@@ -144,19 +144,21 @@ def build_setup(
 		raise typer.Exit(code=2) from error
 
 
-async def probe_ai(setup: ScannerSetup) -> ScannerSetup:
+async def probe_ai(setup: ScannerSetup) -> tuple[ScannerSetup, list[LlmStepUsage]]:
 	"""Ping the gate's LLM, and the vision LLM when it is another model. If one fails, the user chooses to go on
 	without AI or to stop; with no one to ask (headless, or no terminal) the run stops. Returns the setup, without
-	agents if the user chose to go on without AI."""
+	agents if the user chose to go on without AI, and the usage of the pings."""
 	settings = setup.settings
 	if setup.gate_agent is None:
 		log.warning("AI is off: the gate's LLM check (V5) and the vision check are skipped; results are marked unsure")
-		return setup
+		return setup, []
 	models = [("Gate LLM", setup.gate_agent, settings.gate_model)]
 	if setup.vision_agent is not None and settings.vision_model != settings.gate_model:
 		models.append(("Vision LLM", setup.vision_agent, settings.vision_model))
+	startup_usage = []
 	for name, agent, model in models:
-		problem = await ping_model(agent)
+		problem, usage = await ping_model(agent)
+		startup_usage.append(LlmStepUsage(step=PING_STEP, model=describe_model(agent), calls=1, usage=usage))
 		if problem is None:
 			log.info("%s ready (%s)", name, model)
 			continue
@@ -166,8 +168,8 @@ async def probe_ai(setup: ScannerSetup) -> ScannerSetup:
 			raise typer.Exit(code=2)
 		if not typer.confirm("Continue without AI?", default=False):
 			raise typer.Exit(code=1)
-		return replace(setup, gate_agent=None, vision_agent=None)
-	return setup
+		return replace(setup, gate_agent=None, vision_agent=None), startup_usage
+	return setup, startup_usage
 
 
 def find_prompter(setup: ScannerSetup) -> CaptchaPrompter | None:
@@ -182,14 +184,13 @@ async def scan_with_browser(urls: list[str], setup: ScannerSetup, rejected: list
 	it. The startup check is traced and counts toward the run's LLM usage."""
 	if setup.gate_agent is not None:
 		start_traces()
-	with count_run_usage():
-		setup = await probe_ai(setup)
-		prompter = find_prompter(setup)
-		async with open_browser(setup.settings) as browser:
-			return await scan_batch(urls, setup, browser, prompter, rejected)
+	setup, startup_usage = await probe_ai(setup)
+	prompter = find_prompter(setup)
+	async with open_browser(setup.settings) as browser:
+		return await scan_multiple(urls, setup, browser, prompter, rejected, startup_usage)
 
 
-def run_scans(urls: list[str], setup: ScannerSetup, rejected: list[RejectedLine] | None = None) -> list[ScanRecord]:
+def inspect_urls(urls: list[str], setup: ScannerSetup, rejected: list[RejectedLine] | None = None) -> list[ScanRecord]:
 	"""Run the scans (`rejected`: URL file lines for the run index). Exits with code 1 if the browser can't start or
 	was closed."""
 	try:
@@ -242,7 +243,7 @@ def configure(verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Sho
 
 
 @app.command("scan")
-def run_scan(
+def cli_scan(
 	url: Annotated[str, typer.Argument(help="Address of the site to scan, e.g. example.com.")],
 	out: OutOption = None,
 	timeout: Annotated[float | None, typer.Option("--timeout", help="Page load timeout in seconds.")] = None,
@@ -258,7 +259,7 @@ def run_scan(
 		typer.echo("Give a web address such as example.com or https://example.com/page. Nothing was saved.")
 		raise typer.Exit(code=1) from error
 	setup = build_setup(out, timeout, headless, no_ai, captcha)
-	records = run_scans([clean], setup)
+	records = inspect_urls([clean], setup)
 	show_important_notes(records)
 	if not records:
 		typer.echo("Site skipped by the user during the captcha step: nothing was saved.")
@@ -267,7 +268,7 @@ def run_scan(
 
 
 @app.command("batch")
-def run_batch(
+def cli_batch(
 	file: Annotated[
 		Path,
 		typer.Argument(
@@ -291,7 +292,7 @@ def run_batch(
 		typer.echo(f"No valid URLs in {file}: nothing was scanned.", err=True)
 		raise typer.Exit(code=1)
 	setup = build_setup(out, headless=headless, no_ai=no_ai, captcha=captcha)
-	records = run_scans(urls, setup, rejected)
+	records = inspect_urls(urls, setup, rejected)
 	show_important_notes(records)
 	show_rejected(rejected)
 	typer.echo(f"{len(records)} scans saved to {setup.settings.scans_dir}")
