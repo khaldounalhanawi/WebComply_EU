@@ -27,7 +27,7 @@ def test_run_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
 	traces (even when `.env` sets an OTLP endpoint)."""
 	monkeypatch.setenv("WEBCOMPLY_USE_AI", "false")
 	monkeypatch.setenv("OTEL_SDK_DISABLED", "true")
-	monkeypatch.setenv("WEBCOMPLY_BANNER_LONG_WAIT_S", "0")  # one banner look: pages without a banner don't wait 10 s
+	monkeypatch.setenv("WEBCOMPLY_BANNER_LONG_WAIT_S", "0")  # one banner look: pages without a banner don't wait 8 s
 
 
 CHALLENGE_PAGE = "<title>Just a moment...</title><script>window._cf_chl_opt = {};</script>"

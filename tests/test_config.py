@@ -21,7 +21,7 @@ def test_defaults(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 	assert settings.gate_model == "anthropic:claude-haiku-5-5"
 	assert settings.allow_downloads is False
 	assert settings.traffic_wait_s == 5.0
-	assert settings.banner_long_wait_s == 10.0
+	assert settings.banner_long_wait_s == 8.0
 	assert settings.pause_s == 10.0
 
 

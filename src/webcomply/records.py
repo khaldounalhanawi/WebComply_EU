@@ -207,14 +207,23 @@ class BoundingBox(BaseModel):
 HiddenReason = Literal["not_rendered", "invisible", "transparent", "zero_size", "off_screen"]
 
 
+class BannerButton(BaseModel):
+	"""A button or link inside a banner, as Chromium's accessibility tree has it."""
+
+	role: str  # `button` or `link`
+	name: str  # its accessible name, which can differ from its text (a longer `aria-label`)
+	box: BoundingBox
+
+
 class BannerHit(BaseModel):
 	"""A consent banner seen on the screen (node 5; later also node 6 and node 7)."""
 
-	# detector: the quick check (node 5); cmp_rules: autoconsent's rules (node 6 step 1); deep_search: node 6 step 2.
-	# llm_vision: the vision check (node 7), when nothing else found one
-	found_by: Literal["detector", "cmp_rules", "deep_search", "llm_vision"]
-	# a known consent tool's selector, an autoconsent rule, cookie words + a consent button, or the vision LLM
-	method: Literal["cmp_selector", "cmp_rule", "keywords", "vision"]
+	# detector: the quick check (node 5); cmp_rules: autoconsent's rules (node 6 step 1); deep_search: node 6 step 2;
+	# accessibility_tree: node 6 step 3. llm_vision: the vision check (node 7), when nothing else found one
+	found_by: Literal["detector", "cmp_rules", "deep_search", "accessibility_tree", "llm_vision"]
+	# a known consent tool's selector, an autoconsent rule, cookie words + a consent button (in the page's code or in
+	# Chromium's accessibility tree), or the vision LLM
+	method: Literal["cmp_selector", "cmp_rule", "keywords", "accessibility_tree", "vision"]
 	cmp: str | None = None  # the consent tool or autoconsent rule name, e.g. `OneTrust`; None for a keyword hit
 	# the CSS selector that matched (an autoconsent chain through shadow roots / iframes joined by ` >> `)
 	selector: str | None = None
@@ -223,6 +232,7 @@ class BannerHit(BaseModel):
 	bounding_box: BoundingBox  # on the screen; for a banner inside an iframe, the iframe's box
 	text: str  # the start of the banner's text
 	hidden: HiddenReason | None = None  # why it is not on the screen; None: it is (only a hidden banner has one)
+	buttons: list[BannerButton] = []  # its buttons and links with their boxes; filled by the accessibility-tree finder
 
 
 class ButtonSeen(BaseModel):

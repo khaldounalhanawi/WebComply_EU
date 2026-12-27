@@ -30,7 +30,7 @@ The models are chosen in settings (`WEBCOMPLY_GATE_MODEL` and `WEBCOMPLY_VISION_
 | **No hidden retries.** The provider SDK's own retries are off (it would retry twice by default); the scan retries once itself | Gate | Built |
 | **A small model.** A fast, cheap tier is enough to label a page; the default is Haiku | Gate | Built |
 | **One tiny test call per run**, not per site: about 10 output tokens to check the model and key before the first site | CLI | Built |
-| **One LLM call for the banner search, at most one per scan,** and only when nothing was found after `banner_long_wait_s` (quick check, rules, deep search); never with AI off | Vision check | Built |
+| **One LLM call for the banner search, at most one per scan,** and only when nothing was found after `banner_long_wait_s` (quick check, rules, deep search, accessibility tree); never with AI off | Vision check | Built |
 | **No cost saver for now** (user): a "no trackers" saver would skip exactly the pages the gate's V4 hands to this check, and one call costs about 0.06 cent with Haiku 5.5. Revisited with benchmark numbers | Vision check | Decided |
 | **Only unknown cookies** go to the C7 judge; cookies in tracker lists are decided by lookup | C7 | Planned |
 | **Small input for the vision call:** one viewport screenshot plus the accessibility tree (page first, then frames, dialogs first, link addresses removed), cut to 8,000 characters; never HTML. The tree is much shorter than HTML, is what a screen reader sees, and gives the exact button names | Vision check | Built |

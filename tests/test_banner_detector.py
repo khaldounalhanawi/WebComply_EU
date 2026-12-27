@@ -281,28 +281,45 @@ async def test_banner_in_the_page_flow_is_found_by_the_deep_search(
 	assert search.hit.text.startswith("Diese Website verwendet Cookies.")
 
 
-async def test_deep_search_waits_for_the_long_phase(
-	page: Page, tmp_path: Path, settings: WebComplySettings, monkeypatch: pytest.MonkeyPatch
-) -> None:
-	monkeypatch.setattr(banner_detector, "QUICK_PHASE_S", 1.0)
+async def test_deep_search_runs_in_the_first_check(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
 	settings.banner_long_wait_s = 4
 	await page.set_content(IN_FLOW_BANNER)
 	search = await search_for_banner(page, tmp_path, settings)
 	assert search.hit is not None
 	assert search.hit.found_by == "deep_search"
-	assert search.found_after_s is not None
-	assert 1 <= search.found_after_s <= 2  # not in the quick rounds before
-	assert search.phase == "long"
+	assert search.found_after_s == 0
+	assert search.phase == "quick"
 
 
-async def test_deep_search_also_runs_at_the_last_check(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
-	settings.banner_long_wait_s = 1.5  # shorter than the quick phase: no long phase at all
-	await page.set_content(IN_FLOW_BANNER)
+# the in-flow banner is added 0.7 s after the page: the first heavy check is over, the quick checks can't see it
+LATE_IN_FLOW_BANNER = (
+	"<main>Artikel</main><script>setTimeout(() =>"
+	f" document.body.insertAdjacentHTML('afterbegin', `{IN_FLOW_BANNER}`), 700);</script>"
+)
+
+
+async def test_heavy_steps_run_again_at_the_start_of_the_long_phase(
+	page: Page, tmp_path: Path, settings: WebComplySettings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+	monkeypatch.setattr(banner_detector, "QUICK_PHASE_S", 2.0)
+	settings.banner_long_wait_s = 4
+	await page.set_content(LATE_IN_FLOW_BANNER)
 	search = await search_for_banner(page, tmp_path, settings)
 	assert search.hit is not None
 	assert search.hit.found_by == "deep_search"
 	assert search.found_after_s is not None
-	assert search.found_after_s >= 1
+	assert 2 <= search.found_after_s <= 2.6  # not in the quick checks before
+	assert search.phase == "long"
+
+
+async def test_heavy_steps_run_only_twice(
+	page: Page, tmp_path: Path, settings: WebComplySettings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+	monkeypatch.setattr(banner_detector, "QUICK_PHASE_S", 0.2)  # both heavy checks are over before the banner comes
+	settings.banner_long_wait_s = 2
+	await page.set_content(LATE_IN_FLOW_BANNER)
+	search = await search_for_banner(page, tmp_path, settings)
+	assert search.hit is None
 
 
 async def test_deep_search_in_an_open_shadow_root(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
@@ -457,3 +474,111 @@ async def test_frame_rule_finds_a_banner_inside_an_iframe(page: Page) -> None:
 	assert hit is not None
 	assert hit.frame_url == "about:srcdoc"
 	assert hit.bounding_box.width == 600  # the iframe's box
+
+
+def closed_root(inner_html: str, host_style: str = "position: fixed; z-index: 2147483647") -> str:
+	"""A page whose banner is drawn in a closed shadow root, like Transcend's: the page's own scripts can't see it."""
+	return (
+		f'<main><h1>Shop</h1><p>Unsere Produkte.</p></main><div id="host" style="{host_style}"></div>'
+		'<script>document.getElementById("host").attachShadow({ mode: "closed" }).innerHTML = `'
+		f"{inner_html}`;</script>"
+	)
+
+
+CLOSED_BANNER = closed_root(
+	'<section aria-label="Banner zur Cookie-Zustimmung" style="position: fixed; bottom: 0; left: 383px; width: 600px;'
+	' height: 200px; background: white">'
+	"<h2>Wir verwenden Cookies</h2><p>Analyse- und Marketing-Cookies setzen wir nur mit Ihrer Zustimmung.</p>"
+	"<button>Alle akzeptieren</button><button>Alle ablehnen</button>"
+	'<a href="#" aria-label="Klicken Sie hier, um mehr Auswahlmöglichkeiten anzuzeigen">Mehr</a></section>'
+)
+
+
+async def test_banner_in_a_closed_shadow_root_is_found_in_the_accessibility_tree(
+	page: Page, tmp_path: Path, settings: WebComplySettings
+) -> None:
+	await page.set_content(CLOSED_BANNER)
+	search = await search_for_banner(page, tmp_path, settings)
+	assert search.hit is not None
+	assert search.hit.found_by == "accessibility_tree"
+	assert search.hit.method == "accessibility_tree"
+	assert search.hit.element == 'region "Banner zur Cookie-Zustimmung"'
+	assert search.hit.selector is None
+	assert search.hit.text.startswith("Wir verwenden Cookies")
+	box = search.hit.bounding_box
+	assert (box.x, box.y, box.width, box.height) == (383, 568, 600, 200)
+	assert search.found_after_s == 0
+	assert search.phase == "quick"
+
+
+async def test_tree_hit_keeps_the_buttons_with_their_boxes(
+	page: Page, tmp_path: Path, settings: WebComplySettings
+) -> None:
+	await page.set_content(CLOSED_BANNER)
+	search = await search_for_banner(page, tmp_path, settings)
+	assert search.hit is not None
+	buttons = [(button.role, button.name) for button in search.hit.buttons]
+	assert buttons == [
+		("button", "Alle akzeptieren"),
+		("button", "Alle ablehnen"),
+		("link", "Klicken Sie hier, um mehr Auswahlmöglichkeiten anzuzeigen"),  # the accessible name, not the text
+	]
+	reject = search.hit.buttons[1].box
+	assert search.hit.bounding_box.y <= reject.y <= search.hit.bounding_box.y + 200
+	assert reject.width > 0
+
+
+async def test_tree_finds_a_plain_div_banner(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
+	await page.set_content(
+		closed_root(
+			'<div style="position: fixed; bottom: 0; width: 100%; height: 120px">'
+			"We use cookies. <button>Accept</button> <button>Reject</button></div>"
+		)
+	)
+	search = await search_for_banner(page, tmp_path, settings)
+	assert search.hit is not None
+	assert search.hit.found_by == "accessibility_tree"
+	assert search.hit.text.startswith("We use cookies.")
+	assert search.hit.bounding_box.height == 120
+
+
+async def test_tree_is_a_heavy_step(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
+	await page.set_content(CLOSED_BANNER)
+	tree = await page.context.new_cdp_session(page)
+	assert await find_banner(page, deep=False, tree=tree) is None  # not in the quick checks
+	hit = await find_banner(page, deep=True, tree=tree)
+	assert hit is not None
+	assert hit.found_by == "accessibility_tree"
+
+
+@pytest.mark.parametrize(
+	"inner_html",
+	[
+		# a settings link without a consent answer is no banner
+		'<div style="position: fixed; bottom: 0; height: 50px"><a href="#">Cookie-Einstellungen</a></div>',
+		# a consent block larger than 60% of the viewport
+		'<div style="position: fixed; inset: 0">Wir verwenden Cookies. <button>OK</button></div>',
+		# a hidden banner
+		'<div style="display: none">Wir verwenden Cookies. <button>Akzeptieren</button></div>',
+		# a transparent banner: in the tree, but not on the screen (N2), judged like every other hit
+		'<div style="position: fixed; bottom: 0; height: 80px; opacity: 0">Cookies <button>Accept</button></div>',
+		# below the window
+		'<div style="position: absolute; top: 2000px; height: 100px">Wir verwenden Cookies. <button>OK</button></div>',
+	],
+)
+async def test_tree_ignores_non_banners(
+	page: Page, tmp_path: Path, settings: WebComplySettings, inner_html: str
+) -> None:
+	await page.set_content(closed_root(inner_html))
+	search = await search_for_banner(page, tmp_path, settings)
+	assert search.hit is None
+
+
+async def test_tree_ignores_answer_and_cookie_words_far_apart(
+	page: Page, tmp_path: Path, settings: WebComplySettings
+) -> None:
+	await page.set_content(
+		closed_root(f"<form><button>OK</button></form><p>{'Text. ' * 700}</p><p>Datenschutz</p>", host_style="")
+	)
+	search = await search_for_banner(page, tmp_path, settings)
+	assert search.hit is None

@@ -7,9 +7,10 @@ from functools import partial
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from playwright.async_api import CDPSession, Frame, Page
 from playwright.async_api import Error as PlaywrightError
-from playwright.async_api import Frame, Page
 
+from webcomply.accessibility_tree import find_consent_block
 from webcomply.banner_scripts import CMP_RULES_JS, DEEP_SEARCH_JS, KEYWORD_SEARCH_JS, READ_ELEMENT_JS
 from webcomply.banner_words import ANSWER_WORDS, TOPIC_WORDS
 from webcomply.cmp_rules import CmpRules
@@ -54,7 +55,7 @@ CMP_SELECTORS = [
 ]
 
 TEXT_CHARS = 500  # the start of the banner's text kept in the record
-QUICK_PHASE_S = 5.0  # node 5's part of the wait; the rest of `banner_long_wait_s` is node 6's (user)
+QUICK_PHASE_S = 5.0  # the heavy steps run at the start of the wait and once more after this (user)
 POLL_INTERVAL_S = 0.5  # the quick check runs again this often
 ACCESSIBILITY_TIMEOUT_S = 5.0  # per frame: a frame that can't give its tree in time is passed over
 
@@ -187,10 +188,29 @@ async def find_by_deep_search(page: Page) -> BannerHit | None:
 	return build_hit(found, method="keywords", found_by="deep_search")
 
 
-async def find_banner(page: Page, deep: bool = False, cmp_rules: CmpRules | None = None) -> BannerHit | None:
+async def find_in_accessibility_tree(page: Page, tree: CDPSession) -> BannerHit | None:
+	"""Node 6 step 3: cookie words with a consent button in Chromium's own accessibility tree of the page, which also
+	holds banners in closed shadow roots (Transcend) that the page's JavaScript can't see."""
+	block = await find_consent_block(page, tree, DEEP_MAX_SHARE, DEEP_MAX_TEXT_CHARS)
+	if block is None:
+		return None
+	return BannerHit(
+		found_by="accessibility_tree",
+		method="accessibility_tree",
+		element=block.element,
+		bounding_box=block.box,
+		text=block.text[:TEXT_CHARS],
+		buttons=block.buttons,
+	)
+
+
+async def find_banner(
+	page: Page, deep: bool = False, cmp_rules: CmpRules | None = None, tree: CDPSession | None = None
+) -> BannerHit | None:
 	"""One check: known consent tools first, then cookie words with a consent button on a floating element; `deep`
-	adds the heavier steps of node 6 (autoconsent rules, then the deep search). A check that fails while the page is
-	still open (it was navigating) counts as nothing found; a closed page raises."""
+	adds the heavier steps of node 6 (autoconsent rules, the deep search, then the accessibility tree through `tree`).
+	A check that fails while the page is still open (it was navigating) counts as nothing found; a closed page
+	raises."""
 	try:
 		hit = await find_by_selectors(page)
 		if hit is None:
@@ -199,6 +219,8 @@ async def find_banner(page: Page, deep: bool = False, cmp_rules: CmpRules | None
 			hit = await find_by_cmp_rules(page, cmp_rules)
 		if hit is None and deep:
 			hit = await find_by_deep_search(page)
+		if hit is None and deep and tree is not None:
+			hit = await find_in_accessibility_tree(page, tree)
 	except PlaywrightError as error:
 		if page.is_closed():
 			raise
@@ -208,19 +230,24 @@ async def find_banner(page: Page, deep: bool = False, cmp_rules: CmpRules | None
 
 
 async def check_for_banner(
-	page: Page, search: BannerSearch, long_wait_s: float, cmp_rules: CmpRules | None = None
+	page: Page,
+	search: BannerSearch,
+	long_wait_s: float,
+	cmp_rules: CmpRules | None = None,
+	tree: CDPSession | None = None,
 ) -> None:
 	"""Repeat the quick check every 0.5 s until a banner is on the screen or `long_wait_s` has passed; the heavy
-	steps (node 6) join at the first check of the long phase and at the last check. Notes the hit, when its check
-	began and the phase (quick or long) in `search`."""
+	steps (node 6) join the first check and the first check of the long phase, nothing more. Notes the hit, when its
+	check began and the phase (quick or long) in `search`."""
 	start = time.monotonic()
-	deep_searched = False
+	heavy_runs = 0
 	while True:
 		check_started_s = time.monotonic() - start
 		last_check = check_started_s + POLL_INTERVAL_S > long_wait_s
-		deep = last_check or (check_started_s >= QUICK_PHASE_S and not deep_searched)
-		hit = await find_banner(page, deep, cmp_rules)
-		deep_searched = deep_searched or deep
+		deep = heavy_runs == 0 or (heavy_runs == 1 and check_started_s >= QUICK_PHASE_S)
+		hit = await find_banner(page, deep, cmp_rules, tree)
+		if deep:
+			heavy_runs += 1
 		if hit is not None:
 			search.hit = hit
 			search.found_after_s = round(check_started_s, 1)
@@ -283,7 +310,8 @@ async def search_for_banner(
 	looked for (N2). The accessibility trees are kept either way; a Playwright error ends the search in `error`."""
 	search = BannerSearch(started_at=datetime.now(UTC), cmp_rules=cmp_rules.label if cmp_rules else None)
 	try:
-		await check_for_banner(page, search, settings.banner_long_wait_s, cmp_rules)
+		tree = await page.context.new_cdp_session(page)
+		await check_for_banner(page, search, settings.banner_long_wait_s, cmp_rules, tree)
 		await record_banner_page(page, search, scan_dir, settings.timeout_s)
 	except PlaywrightError as error:
 		search.error = error.message
@@ -303,7 +331,7 @@ def log_banner(search: BannerSearch, long_wait_s: float) -> None:
 		name = hidden.cmp or hidden.element
 		log.warning("banner in the page code but not on the screen (N2): %s, %s", name, hidden.hidden)
 	if hit is None:
-		log.info("banner: none seen in %gs by the detector, the rules or the deep search", long_wait_s)
+		log.info("banner: none seen in %gs by the detector, the rules, the deep search or the tree", long_wait_s)
 		return
 	when = f"after {search.found_after_s:g}s, {search.phase} phase"
 	finder = hit.found_by.replace("_", " ")
