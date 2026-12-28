@@ -68,11 +68,13 @@ def test_sites_are_added_as_they_finish(tmp_path: Path) -> None:
 		decided_at=datetime.now(UTC),
 		seal_hash="f00",
 	)
+
 	add_site(run, valid, "abc", None)
 	assert len(read_index(run.path)["sites"]) == 1  # written after each site
 	add_site(run, blocked, "f00", result)
 	add_aborted_site(run, make_record(tmp_path, "c.example"))
 	end_run(run)
+
 	saved = read_index(run.path)
 	assert saved["ended_at"] is not None
 	sites = saved["sites"]
@@ -116,10 +118,12 @@ def test_llm_usage_is_added_up_from_each_site_with_its_total(tmp_path: Path, cap
 	skipped = make_record(tmp_path, "b.example")
 	skipped.gate = make_gate("a:model", 1)
 	skipped.captcha = CaptchaStep(outcome="skipped", first_gate=skipped.gate)
+
 	add_site(run, solved, "abc", None)
 	add_aborted_site(run, skipped)
 	with caplog.at_level(logging.INFO, logger="webcomply.run_index"):
 		end_run(run)
+
 	saved = read_index(run.path)
 	rows = [(row["step"], row["model"], row["calls"], row["usage"]["requests"]) for row in saved["llm_usage"]]
 	assert rows == [

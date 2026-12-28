@@ -48,10 +48,12 @@ CaptchaOption = Annotated[
 
 
 class TerminalPrompter:
-	"""Asks the person at the terminal about captcha sites (`CaptchaPrompter` for the CLI), with the terminal bell.
+	"""Asks the person at the terminal about captcha sites
+	(`CaptchaPrompter` for the CLI), with the terminal bell.
 
-	Typed lines are read by one background thread for the whole captcha round and handed over through a queue, so
-	a wait that ends another way never swallows a line typed later."""
+	Typed lines are read by one background thread for the whole
+	captcha round and handed over through a queue, so a wait that ends
+	another way never swallows a line typed later."""
 
 	def __init__(self, stream: TextIO | None = None) -> None:
 		self.stream = stream or sys.stdin
@@ -82,7 +84,8 @@ class TerminalPrompter:
 		return await lines.get()
 
 	def start_reading(self) -> asyncio.Queue[str]:
-		"""The queue of typed lines; starts the reader thread on first use."""
+		"""The queue of typed lines; starts the reader thread on first
+		use."""
 		if self.lines is None:
 			self.lines = asyncio.Queue()
 			loop = asyncio.get_running_loop()
@@ -91,7 +94,8 @@ class TerminalPrompter:
 		return self.lines
 
 	def read_lines(self, loop: asyncio.AbstractEventLoop, lines: asyncio.Queue[str]) -> None:
-		"""Runs in the reader thread until the input ends or the run is over."""
+		"""Runs in the reader thread until the input ends or the run
+		is over."""
 		for line in self.stream:
 			try:
 				loop.call_soon_threadsafe(lines.put_nowait, line.strip().lower())
@@ -102,7 +106,8 @@ class TerminalPrompter:
 def collect_overrides(
 	out: Path | None, timeout_s: float | None, headless: bool, no_ai: bool, captcha: CaptchaMode | None
 ) -> dict[str, Any]:
-	"""The settings the command-line options change; an option that was not given changes nothing."""
+	"""The settings the command-line options change; an option that
+	was not given changes nothing."""
 	overrides: dict[str, Any] = {}
 	if no_ai:
 		overrides["use_ai"] = False
@@ -124,9 +129,10 @@ def build_setup(
 	no_ai: bool = False,
 	captcha: CaptchaMode | None = None,
 ) -> ScannerSetup:
-	"""Build the `ScannerSetup`: settings from env / `.env` with the command-line options on top, the LLM agents
-	unless AI is off, and the autoconsent rules. Exits with code 2 if a setting is invalid or the rules don't match
-	their approved hash."""
+	"""Build the `ScannerSetup`: settings from env / `.env` with the
+	command-line options on top, the LLM agents unless AI is off, and
+	the autoconsent rules. Exits with code 2 if a setting is invalid
+	or the rules don't match their approved hash."""
 	overrides = collect_overrides(out, timeout_s, headless, no_ai, captcha)
 	try:
 		settings = WebComplySettings(**overrides)
@@ -135,6 +141,7 @@ def build_setup(
 			name = ".".join(str(part) for part in problem["loc"])
 			typer.echo(f"Invalid setting {name}: {problem['msg']}", err=True)
 		raise typer.Exit(code=2) from error
+
 	gate_agent = create_gate_agent(settings.gate_model) if settings.use_ai else None
 	vision_agent = create_vision_agent(settings.vision_model) if settings.use_ai else None
 	try:
@@ -145,9 +152,11 @@ def build_setup(
 
 
 async def probe_ai(setup: ScannerSetup) -> tuple[ScannerSetup, list[LlmStepUsage]]:
-	"""Ping the gate's LLM, and the vision LLM when it is another model. If one fails, the user chooses to go on
-	without AI or to stop; with no one to ask (headless, or no terminal) the run stops. Returns the setup, without
-	agents if the user chose to go on without AI, and the usage of the pings."""
+	"""Ping the gate's LLM, and the vision LLM when it is another
+	model. If one fails, the user chooses to go on without AI or to
+	stop; with no one to ask (headless, or no terminal) the run stops.
+	Returns the setup, without agents if the user chose to go on
+	without AI, and the usage of the pings."""
 	settings = setup.settings
 	if setup.gate_agent is None:
 		log.warning("AI is off: the gate's LLM check (V5) and the vision check are skipped; results are marked unsure")
@@ -155,6 +164,7 @@ async def probe_ai(setup: ScannerSetup) -> tuple[ScannerSetup, list[LlmStepUsage
 	models = [("Gate LLM", setup.gate_agent, settings.gate_model)]
 	if setup.vision_agent is not None and settings.vision_model != settings.gate_model:
 		models.append(("Vision LLM", setup.vision_agent, settings.vision_model))
+
 	startup_usage = []
 	for name, agent, model in models:
 		problem, usage = await ping_model(agent)
@@ -173,15 +183,17 @@ async def probe_ai(setup: ScannerSetup) -> tuple[ScannerSetup, list[LlmStepUsage
 
 
 def find_prompter(setup: ScannerSetup) -> CaptchaPrompter | None:
-	"""Someone to ask about captcha sites: only in a visible run whose input is a terminal."""
+	"""Someone to ask about captcha sites: only in a visible run whose
+	input is a terminal."""
 	if setup.settings.headless or not sys.stdin.isatty():
 		return None
 	return TerminalPrompter()
 
 
 async def scan_with_browser(urls: list[str], setup: ScannerSetup, rejected: list[RejectedLine]) -> list[ScanRecord]:
-	"""Start LLM traces when AI is on, check the LLM, then start one browser for the whole run and scan the sites in
-	it. The startup check is traced and counts toward the run's LLM usage."""
+	"""Start LLM traces when AI is on, check the LLM, then start one
+	browser for the whole run and scan the sites in it. The startup
+	check is traced and counts toward the run's LLM usage."""
 	if setup.gate_agent is not None:
 		start_traces()
 	setup, startup_usage = await probe_ai(setup)
@@ -191,8 +203,8 @@ async def scan_with_browser(urls: list[str], setup: ScannerSetup, rejected: list
 
 
 def inspect_urls(urls: list[str], setup: ScannerSetup, rejected: list[RejectedLine] | None = None) -> list[ScanRecord]:
-	"""Run the scans (`rejected`: URL file lines for the run index). Exits with code 1 if the browser can't start or
-	was closed."""
+	"""Run the scans (`rejected`: URL file lines for the run index).
+	Exits with code 1 if the browser can't start or was closed."""
 	try:
 		return asyncio.run(scan_with_browser(urls, setup, rejected or []))
 	except BrowserUnavailableError as error:
@@ -201,7 +213,8 @@ def inspect_urls(urls: list[str], setup: ScannerSetup, rejected: list[RejectedLi
 
 
 def clean_url_list(raw_urls: list[str]) -> tuple[list[str], list[RejectedLine]]:
-	"""Clean every URL of a batch. Invalid lines get a warning and are returned as rejected, not scanned."""
+	"""Clean every URL of a batch. Invalid lines get a warning and are
+	returned as rejected, not scanned."""
 	urls = []
 	rejected = []
 	for raw in raw_urls:
@@ -214,14 +227,16 @@ def clean_url_list(raw_urls: list[str]) -> tuple[list[str], list[RejectedLine]]:
 
 
 def show_rejected(rejected: list[RejectedLine]) -> None:
-	"""Repeat at the end of the run the lines of the URL file that were not scanned, so they aren't lost above."""
+	"""Repeat at the end of the run the lines of the URL file that
+	were not scanned, so they aren't lost above."""
 	for line in rejected:
 		typer.secho(f"REJECTED (not scanned): {line.reason}", fg=typer.colors.YELLOW, bold=True)
 
 
 def show_important_notes(records: list[ScanRecord]) -> None:
-	"""Repeat what the user must not miss at the end of the run: sites that could not be opened, and sites that
-	sent the visitor to another site."""
+	"""Repeat what the user must not miss at the end of the run: sites
+	that could not be opened, and sites that sent the visitor to
+	another site."""
 	for record in records:
 		first_look = record.first_look
 		if first_look is None:
@@ -235,9 +250,10 @@ def show_important_notes(records: list[ScanRecord]) -> None:
 
 @app.callback()
 def configure(verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Show debug output.")] = False) -> None:
-	"""Set up logging and load `.env` into the environment before any command runs. pydantic-settings reads `.env`
-	itself, but provider keys (ANTHROPIC_API_KEY, ...) and the OpenTelemetry variables are read from the environment
-	only."""
+	"""Set up logging and load `.env` into the environment before any
+	command runs. pydantic-settings reads `.env` itself, but provider
+	keys (ANTHROPIC_API_KEY, ...) and the OpenTelemetry variables are
+	read from the environment only."""
 	setup_logging(verbose)
 	load_dotenv(".env")  # never overrides variables that are already set
 
@@ -283,8 +299,8 @@ def cli_batch(
 	no_ai: NoAiOption = False,
 	captcha: CaptchaOption = None,
 ) -> None:
-	"""Scan the sites listed in a text file, one at a time, with a pause between them.
-	Example: webcomply batch urls.txt
+	"""Scan the sites listed in a text file, one at a time, with a
+	pause between them. Example: webcomply batch urls.txt
 	"""
 	raw_urls = read_url_file(file)
 	urls, rejected = clean_url_list(raw_urls)

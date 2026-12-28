@@ -15,7 +15,8 @@ ENDPOINT_VARIABLES = ("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "OTEL_EXPORTER_OTLP_
 
 
 def find_trace_endpoint() -> str | None:
-	"""The OTLP endpoint for traces, from the standard OpenTelemetry variables; None when traces are off."""
+	"""The OTLP endpoint for traces, from the standard OpenTelemetry
+	variables; None when traces are off."""
 	if os.environ.get("OTEL_SDK_DISABLED", "").strip().lower() == "true":
 		return None
 	for name in ENDPOINT_VARIABLES:
@@ -26,7 +27,8 @@ def find_trace_endpoint() -> str | None:
 
 
 def instrument_agents(processor: SpanProcessor) -> TracerProvider:
-	"""Trace every run of every LLM agent through `processor`, with prompts and answers but never images."""
+	"""Trace every run of every LLM agent through `processor`, with
+	prompts and answers but never images."""
 	resource = Resource.create({"service.name": "webcomply", "service.version": version("webcomply")})
 	provider = TracerProvider(resource=resource)
 	provider.add_span_processor(processor)
@@ -36,8 +38,9 @@ def instrument_agents(processor: SpanProcessor) -> TracerProvider:
 
 
 def start_traces() -> TracerProvider | None:
-	"""Send LLM traces to the OTLP endpoint set in the environment, if any. The exporter reads the endpoint and
-	headers itself; the last spans are sent when the program exits."""
+	"""Send LLM traces to the OTLP endpoint set in the environment, if
+	any. The exporter reads the endpoint and headers itself; the last
+	spans are sent when the program exits."""
 	endpoint = find_trace_endpoint()
 	if endpoint is None:
 		return None

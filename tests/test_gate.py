@@ -29,7 +29,8 @@ def make_tracker(
 
 
 def make_first_look(**fields: object) -> FirstLook:
-	"""A loaded page with long text and one third-party request: valid unless the test changes something."""
+	"""A loaded page with long text and one third-party request: valid
+	unless the test changes something."""
 	values: dict[str, object] = {"attempts": 1, "status": 200, "text": LONG_TEXT, "requests": [make_tracker()]}
 	values.update(fields)
 	return FirstLook.model_validate(values)

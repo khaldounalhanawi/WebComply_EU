@@ -27,7 +27,8 @@ MAX_MATCHES = 5  # elements with the same role and name looked at per frame
 
 
 def read_trees(search: BannerSearch, scan_dir: Path) -> list[TreeText]:
-	"""The accessibility files the banner search saved, in their order (the page first)."""
+	"""The accessibility files the banner search saved, in their order
+	(the page first)."""
 	trees = []
 	for entry in search.accessibility_files:
 		text = (scan_dir / entry.file).read_text(encoding="utf-8")
@@ -36,13 +37,15 @@ def read_trees(search: BannerSearch, scan_dir: Path) -> list[TreeText]:
 
 
 def list_buttons(answer: VisionAnswer) -> list[tuple[str, ButtonSeen]]:
-	"""The buttons the model named, with their role (accept, reject, settings)."""
+	"""The buttons the model named, with their role (accept, reject,
+	settings)."""
 	named = {"accept": answer.accept, "reject": answer.reject, "settings": answer.settings}
 	return [(role, button) for role, button in named.items() if button is not None]
 
 
 async def find_in_frame(frame: Frame, name: str, viewport: BoundingBox) -> BoundingBox | None:
-	"""The box of the first button or link in `frame` with exactly this accessible name that is on the screen."""
+	"""The box of the first button or link in `frame` with exactly
+	this accessible name that is on the screen."""
 	for locator in (
 		frame.get_by_role("button", name=name, exact=True),
 		frame.get_by_role("link", name=name, exact=True),
@@ -59,8 +62,10 @@ async def find_in_frame(frame: Frame, name: str, viewport: BoundingBox) -> Bound
 
 
 async def locate_buttons(page: Page, answer: VisionAnswer, size: tuple[int, int]) -> list[ButtonFound]:
-	"""The named buttons of a consent banner, found in the page (and its iframes) by role and exact name, with their
-	real boxes. A button without a name, or not found, is left out: its box stays the model's."""
+	"""The named buttons of a consent banner, found in the page (and
+	its iframes) by role and exact name, with their real boxes. A
+	button without a name, or not found, is left out: its box stays
+	the model's."""
 	width, height = size
 	viewport = BoundingBox(x=0, y=0, width=width, height=height)
 	found = []
@@ -83,8 +88,10 @@ async def locate_buttons(page: Page, answer: VisionAnswer, size: tuple[int, int]
 
 
 def build_vision_hit(answer: VisionAnswer, found: list[ButtonFound], size: tuple[int, int]) -> BannerHit:
-	"""A `BannerHit` for a banner only the vision check saw: its box spans the named buttons (real boxes where found,
-	else the model's; the whole screenshot when none), its text is the model's `seen`."""
+	"""A `BannerHit` for a banner only the vision check saw: its box
+	spans the named buttons (real boxes where found, else the model's;
+	the whole screenshot when none), its text is the model's
+	`seen`."""
 	boxes = {role: button.box for role, button in list_buttons(answer)}
 	boxes.update({button.role: button.box for button in found})
 	width, height = size
@@ -129,7 +136,8 @@ def log_vision(vision: VisionResult) -> None:
 async def note_vision_banner(
 	page: Page, search: BannerSearch, vision: VisionResult, screenshot: bytes, started: datetime
 ) -> None:
-	"""A sure consent banner becomes the search's hit, with its named buttons looked up in the page."""
+	"""A sure consent banner becomes the search's hit, with its named
+	buttons looked up in the page."""
 	answer = vision.answer
 	if vision.unsure is not None or answer is None or answer.verdict != "consent_banner":
 		return
@@ -144,8 +152,9 @@ async def note_vision_banner(
 async def run_vision_check(
 	page: Page, search: BannerSearch, scan_dir: Path, first_look: FirstLook, agent: VisionAgent | None, timeout_s: float
 ) -> None:
-	"""Node 7: one vision call with a screenshot (`05_vision.png`) and the saved accessibility trees. A sure
-	`consent_banner` becomes the search's hit; anything unsure, or AI off, sets `banner_unsure`."""
+	"""Node 7: one vision call with a screenshot (`05_vision.png`) and
+	the saved accessibility trees. A sure `consent_banner` becomes the
+	search's hit; anything unsure, or AI off, sets `banner_unsure`."""
 	if agent is None:
 		search.banner_unsure = "ai_off"
 		log.warning("vision check skipped (AI off): %s", NOT_CONFIRMED)

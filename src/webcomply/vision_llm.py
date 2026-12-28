@@ -69,7 +69,8 @@ VISION_SETTINGS = AnthropicModelSettings(max_tokens=600, timeout=30, max_retries
 
 
 class TreeText(NamedTuple):
-	"""One saved accessibility file and its text, as the caller read it from the scan folder."""
+	"""One saved accessibility file and its text, as the caller read
+	it from the scan folder."""
 
 	file: str  # e.g. `accessibility/01_page.yaml`
 	text: str
@@ -79,7 +80,8 @@ type VisionAgent = Agent[None, VisionAnswer]
 
 
 def create_vision_agent(model: Model | str) -> VisionAgent:
-	"""The node 7 agent. The model is checked when it is first used (startup check), not here."""
+	"""The node 7 agent. The model is checked when it is first used
+	(startup check), not here."""
 	return Agent(
 		model,
 		output_type=VisionAnswer,
@@ -91,15 +93,17 @@ def create_vision_agent(model: Model | str) -> VisionAgent:
 
 
 def read_png_size(png: bytes) -> tuple[int, int]:
-	"""Width and height of a PNG, from its header. Raises ValueError for anything else."""
+	"""Width and height of a PNG, from its header. Raises ValueError
+	for anything else."""
 	if not png.startswith(PNG_SIGNATURE) or png[12:16] != b"IHDR":
 		raise ValueError("the screenshot is not a PNG")
 	return struct.unpack(">II", png[16:24])
 
 
 def clean_tree(text: str) -> str:
-	"""An accessibility tree made safe and short to send: no hidden characters, no fake delimiters, no link
-	addresses (`/url:` lines). Indentation stays: it is the tree's nesting."""
+	"""An accessibility tree made safe and short to send: no hidden
+	characters, no fake delimiters, no link addresses (`/url:` lines).
+	Indentation stays: it is the tree's nesting."""
 	visible = HIDDEN_CHARS.sub("", text)
 	undelimited = DELIMITER.sub("", visible)
 	lines = [line.rstrip() for line in undelimited.splitlines()]
@@ -107,7 +111,8 @@ def clean_tree(text: str) -> str:
 
 
 def read_section(lines: list[str], start: int) -> list[str] | None:
-	"""The line at `start` and the lines nested under it; None when that part is longer than `SECTION_MAX_CHARS`."""
+	"""The line at `start` and the lines nested under it; None when
+	that part is longer than `SECTION_MAX_CHARS`."""
 	indent = len(lines[start]) - len(lines[start].lstrip(" "))
 	section = [lines[start]]
 	size = len(lines[start])
@@ -122,8 +127,10 @@ def read_section(lines: list[str], start: int) -> list[str] | None:
 
 
 def find_consent_in_trees(trees: list[TreeText]) -> str | None:
-	"""The first part of the full (uncut) trees with a cookie or consent word and a button or link with a consent
-	answer, e.g. `accessibility/01_page.yaml: - region "Cookie notice":`. None when no part has both."""
+	"""The first part of the full (uncut) trees with a cookie or
+	consent word and a button or link with a consent answer, e.g.
+	`accessibility/01_page.yaml: - region "Cookie notice":`. None when
+	no part has both."""
 	for tree in trees:
 		cleaned = clean_tree(tree.text)
 		lines = cleaned.split("\n")
@@ -138,8 +145,9 @@ def find_consent_in_trees(trees: list[TreeText]) -> str | None:
 
 
 def put_dialogs_first(text: str) -> str:
-	"""The tree with every `dialog` / `alertdialog` part (the line and the lines nested under it) moved to the front:
-	popups often come last in the page code and would be cut away first."""
+	"""The tree with every `dialog` / `alertdialog` part (the line and
+	the lines nested under it) moved to the front: popups often come
+	last in the page code and would be cut away first."""
 	dialogs = []
 	rest = []
 	dialog_indent = None
@@ -158,8 +166,9 @@ def put_dialogs_first(text: str) -> str:
 
 
 def trim_trees(trees: list[TreeText]) -> tuple[str, list[TreeSent]]:
-	"""The trees in order (page first), each with its dialogs first and under a header line, cut to `TREE_BUDGET` at
-	a line end; and how much of each file was sent."""
+	"""The trees in order (page first), each with its dialogs first
+	and under a header line, cut to `TREE_BUDGET` at a line end; and
+	how much of each file was sent."""
 	parts = []
 	sent = []
 	left = TREE_BUDGET
@@ -181,7 +190,8 @@ def trim_trees(trees: list[TreeText]) -> tuple[str, list[TreeSent]]:
 def build_vision_prompt(
 	first_look: FirstLook, trees: list[TreeText], size: tuple[int, int]
 ) -> tuple[str, list[TreeSent]]:
-	"""The text sent with the screenshot: host, screenshot size, then the trees between the delimiters."""
+	"""The text sent with the screenshot: host, screenshot size, then
+	the trees between the delimiters."""
 	host = urlsplit(first_look.final_url or "").hostname or "unknown"
 	tree_text, sent = trim_trees(trees)
 	width, height = size
@@ -194,7 +204,8 @@ def build_vision_prompt(
 
 
 def check_button_boxes(answer: VisionAnswer, size: tuple[int, int]) -> str | None:
-	"""Why a button box can't be right (no size, or off the screenshot); None when all are fine."""
+	"""Why a button box can't be right (no size, or off the
+	screenshot); None when all are fine."""
 	width, height = size
 	buttons = {"accept": answer.accept, "reject": answer.reject, "settings": answer.settings}
 	for role, button in buttons.items():
@@ -209,8 +220,10 @@ def check_button_boxes(answer: VisionAnswer, size: tuple[int, int]) -> str | Non
 
 
 def judge_answer(answer: VisionAnswer, first_look: FirstLook, tree_hint: str | None) -> VisionUnsure | None:
-	"""Why a human must check the answer: the model said unclear; it called a real-looking page an error page; or it
-	saw no consent banner, but the tree holds one (`tree_hint`). None: the answer stands."""
+	"""Why a human must check the answer: the model said unclear; it
+	called a real-looking page an error page; or it saw no consent
+	banner, but the tree holds one (`tree_hint`). None: the answer
+	stands."""
 	if answer.verdict == "unclear":
 		return "unclear"
 	if answer.verdict == "error_page" and looks_real(first_look, SHORT_PAGE_CHARS):
@@ -221,7 +234,8 @@ def judge_answer(answer: VisionAnswer, first_look: FirstLook, tree_hint: str | N
 
 
 def keep_answer(result: VisionResult, answer: VisionAnswer, first_look: FirstLook, tree_hint: str | None) -> None:
-	"""Put a usable answer into `result`, with its reason shortened and whether a human must check it."""
+	"""Put a usable answer into `result`, with its reason shortened
+	and whether a human must check it."""
 	reason = " ".join(answer.short_reason.split())
 	result.answer = answer.model_copy(update={"short_reason": reason[:REASON_BUDGET]})
 	result.unsure = judge_answer(result.answer, first_look, tree_hint)
@@ -232,13 +246,15 @@ def keep_answer(result: VisionResult, answer: VisionAnswer, first_look: FirstLoo
 async def ask_vision_llm(
 	agent: VisionAgent, screenshot: bytes, trees: list[TreeText], first_look: FirstLook
 ) -> VisionResult:
-	"""Node 7: ask the vision LLM about the screenshot and the trees. Never raises for a failed call: after
-	`ATTEMPTS` failures, `error` says why and `unsure` is `not_available`."""
+	"""Node 7: ask the vision LLM about the screenshot and the trees.
+	Never raises for a failed call: after `ATTEMPTS` failures, `error`
+	says why and `unsure` is `not_available`."""
 	size = read_png_size(screenshot)
 	prompt, sent = build_vision_prompt(first_look, trees, size)
 	result = VisionResult(model=describe_model(agent), prompt_hash=PROMPT_HASH, prompt=prompt, trees=sent)
 	tree_hint = find_consent_in_trees(trees)
 	image = BinaryContent(data=screenshot, media_type="image/png")
+
 	usage = RunUsage()
 	started = time.monotonic()
 	for attempt in range(1, ATTEMPTS + 1):

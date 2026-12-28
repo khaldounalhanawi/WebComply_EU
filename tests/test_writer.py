@@ -50,7 +50,8 @@ def test_no_page_files_for_a_failed_page(tmp_path: Path) -> None:
 
 
 class FakeDownload:
-	"""Stands in for Playwright's Download: `save_as` writes fixed bytes."""
+	"""Stands in for Playwright's Download: `save_as` writes fixed
+	bytes."""
 
 	def __init__(self, data: bytes) -> None:
 		self.data = data

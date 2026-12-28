@@ -44,7 +44,8 @@ class SoftwareVersions(BaseModel):
 
 
 class LlmStep(BaseModel):
-	"""An LLM call that helped gather the facts. The full call (prompt, answer) is in `scan_record.json`."""
+	"""An LLM call that helped gather the facts. The full call
+	(prompt, answer) is in `scan_record.json`."""
 
 	step: str  # e.g. "gate V5"
 	model: str
@@ -52,7 +53,8 @@ class LlmStep(BaseModel):
 
 
 class ScanManifest(BaseModel):
-	"""The conditions of one scan (node 13), sealed with its facts. The list of sealed files is `SHA256SUMS`."""
+	"""The conditions of one scan (node 13), sealed with its facts.
+	The list of sealed files is `SHA256SUMS`."""
 
 	scan_id: str
 	url: str
@@ -86,8 +88,8 @@ def find_versions(browser_version: str) -> SoftwareVersions:
 
 
 def label_gate_calls(record: ScanRecord) -> list[tuple[str, GateResult | None]]:
-	"""Each gate answer of the scan with its label, oldest first; the look marked `judged` is the one the verdict
-	rests on."""
+	"""Each gate answer of the scan with its label, oldest first; the
+	look marked `judged` is the one the verdict rests on."""
 	captcha = record.captcha
 	if captcha is None:
 		return [("gate V5 (judged)", record.gate)]
@@ -103,8 +105,8 @@ def label_gate_calls(record: ScanRecord) -> list[tuple[str, GateResult | None]]:
 
 
 def list_llm_steps(record: ScanRecord) -> list[LlmStep]:
-	"""The LLM calls behind the facts: the gate's V5 on every look (see `label_gate_calls`), and the vision check
-	(node 7)."""
+	"""The LLM calls behind the facts: the gate's V5 on every look
+	(see `label_gate_calls`), and the vision check (node 7)."""
 	steps = []
 	for label, gate in label_gate_calls(record):
 		if gate is not None and gate.llm is not None:
@@ -143,7 +145,8 @@ def build_manifest(record: ScanRecord, settings: WebComplySettings, browser_vers
 
 
 def list_sealed_files(scan_dir: Path) -> list[str]:
-	"""Every file of the scan folder that the seal covers, as sorted paths relative to the folder."""
+	"""Every file of the scan folder that the seal covers, as sorted
+	paths relative to the folder."""
 	paths = []
 	for path in sorted(scan_dir.rglob("*")):
 		relative = path.relative_to(scan_dir).as_posix()
@@ -158,8 +161,10 @@ def list_sealed_files(scan_dir: Path) -> list[str]:
 
 
 def seal_scan_folder(record: ScanRecord, settings: WebComplySettings, browser_version: str) -> str:
-	"""Node 13: write `manifest.json`, then `SHA256SUMS` with the hash of every sealed file (the manifest included).
-	Returns the seal hash (the SHA-256 of `SHA256SUMS`); raises ValueError if the folder is already sealed."""
+	"""Node 13: write `manifest.json`, then `SHA256SUMS` with the hash
+	of every sealed file (the manifest included). Returns the seal
+	hash (the SHA-256 of `SHA256SUMS`); raises ValueError if the
+	folder is already sealed."""
 	scan_dir = record.scan_dir
 	sums_path = scan_dir / SUMS_FILE
 	if sums_path.exists():

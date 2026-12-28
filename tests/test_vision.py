@@ -31,7 +31,8 @@ BANNER_REPLY: dict[str, Any] = {
 
 
 def answer_with(reply: dict[str, Any], received: list[list[ModelMessage]] | None = None) -> VisionAgent:
-	"""A vision agent with a stand-in model that always gives `reply` (a dict with `raise` fails)."""
+	"""A vision agent with a stand-in model that always gives `reply`
+	(a dict with `raise` fails)."""
 
 	def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
 		if received is not None:

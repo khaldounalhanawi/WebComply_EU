@@ -39,7 +39,8 @@ BANNER_BUTTONS = {
 
 
 def make_png(width: int = SIZE[0], height: int = SIZE[1]) -> bytes:
-	"""Enough of a PNG for the size check: signature and the IHDR header (the stand-in model never looks at it)."""
+	"""Enough of a PNG for the size check: signature and the IHDR
+	header (the stand-in model never looks at it)."""
 	return (
 		b"\x89PNG\r\n\x1a\n"
 		+ struct.pack(">I", 13)
@@ -72,7 +73,8 @@ def make_first_look(text: str = "A short page.", third_party: int = 0, overlay: 
 
 
 def answer_with(*answers: dict[str, Any], received: list[list[ModelMessage]] | None = None) -> FunctionModel:
-	"""A stand-in model that gives `answers` in turn (the last one again after that); a dict with `raise` fails."""
+	"""A stand-in model that gives `answers` in turn (the last one
+	again after that); a dict with `raise` fails."""
 	calls = []
 
 	def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
@@ -88,7 +90,8 @@ def answer_with(*answers: dict[str, Any], received: list[list[ModelMessage]] | N
 
 
 def sent_parts(received: list[list[ModelMessage]]) -> list[Any]:
-	"""What the user message of the first call held: the image and the text."""
+	"""What the user message of the first call held: the image and the
+	text."""
 	request = received[0][-1]
 	assert isinstance(request, ModelRequest)
 	part = next(part for part in request.parts if isinstance(part, UserPromptPart))

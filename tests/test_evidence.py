@@ -22,7 +22,8 @@ from webcomply.records import (
 
 
 def make_record(scan_dir: Path) -> ScanRecord:
-	"""Creates a finished scan folder (fact files, a log, a verdict) and returns its record."""
+	"""Creates a finished scan folder (fact files, a log, a verdict)
+	and returns its record."""
 	scan_dir.mkdir()
 	(scan_dir / "scan_record.json").write_text("{}", encoding="utf-8")
 	(scan_dir / "screenshots").mkdir()
@@ -42,7 +43,8 @@ def make_record(scan_dir: Path) -> ScanRecord:
 
 
 def find_check_command() -> list[str] | None:
-	"""The system's own checker for `SHA256SUMS`: `shasum` (macOS) or `sha256sum` (Linux)."""
+	"""The system's own checker for `SHA256SUMS`: `shasum` (macOS) or
+	`sha256sum` (Linux)."""
 	if shutil.which("shasum"):
 		return ["shasum", "-a", "256", "-c", "SHA256SUMS"]
 	if shutil.which("sha256sum"):

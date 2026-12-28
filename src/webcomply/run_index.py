@@ -22,7 +22,8 @@ SiteStatus = ScanStatus | Literal["aborted"]
 
 
 class SiteEntry(BaseModel):
-	"""One site of a run: where its folder is and what came out. No evidence is copied here."""
+	"""One site of a run: where its folder is and what came out. No
+	evidence is copied here."""
 
 	scan_id: str
 	url: str
@@ -34,15 +35,18 @@ class SiteEntry(BaseModel):
 
 
 class RejectedLine(BaseModel):
-	"""A line of the URL file that is not a web address WebComply can scan: never opened, listed so it isn't lost."""
+	"""A line of the URL file that is not a web address WebComply can
+	scan: never opened, listed so it isn't lost."""
 
 	text: str  # the line as written
 	reason: str  # e.g. "spaces are not allowed in a URL: 'example .com'"
 
 
 class RunIndex(BaseModel):
-	"""The index of one `scan` / `batch` run, `scans/runs/<run_id>.json`. Written at the start and again after each
-	finished site, so a crash keeps what was done (`ended_at` stays empty)."""
+	"""The index of one `scan` / `batch` run,
+	`scans/runs/<run_id>.json`. Written at the start and again after
+	each finished site, so a crash keeps what was done (`ended_at`
+	stays empty)."""
 
 	run_id: str  # UTC start time, e.g. `20261223T101500Z`
 	started_at: datetime
@@ -64,7 +68,8 @@ class RunIndex(BaseModel):
 
 
 def write_run_index(run: RunIndex) -> None:
-	"""Write the index in one step (a temporary file, then a rename), so a crash never leaves half a file."""
+	"""Write the index in one step (a temporary file, then a rename),
+	so a crash never leaves half a file."""
 	temporary = run.path.with_suffix(".json.tmp")
 	temporary.write_text(run.model_dump_json(indent=2), encoding="utf-8")
 	temporary.replace(run.path)
@@ -73,8 +78,10 @@ def write_run_index(run: RunIndex) -> None:
 def start_run(
 	settings: WebComplySettings, rejected: list[RejectedLine], startup_usage: list[LlmStepUsage] | None = None
 ) -> RunIndex:
-	"""Create the run's index in `scans/runs/`, named after the UTC start time (`-2`, `-3` … if taken), with the
-	lines of the URL file that were `rejected` and the LLM usage of the startup check, both from before the run."""
+	"""Create the run's index in `scans/runs/`, named after the UTC
+	start time (`-2`, `-3` … if taken), with the lines of the URL file
+	that were `rejected` and the LLM usage of the startup check, both
+	from before the run."""
 	started_at = datetime.now(UTC)
 	runs_dir = settings.scans_dir / RUNS_DIR
 	runs_dir.mkdir(parents=True, exist_ok=True)
@@ -84,6 +91,7 @@ def start_run(
 	while (runs_dir / f"{run_id}.json").exists():  # two runs in one second
 		attempt += 1
 		run_id = f"{base_id}-{attempt}"
+
 	run = RunIndex(
 		run_id=run_id,
 		started_at=started_at,
@@ -97,7 +105,8 @@ def start_run(
 
 
 def add_llm_usage(rows: list[LlmStepUsage], new: LlmStepUsage) -> None:
-	"""Add `new` to the row of the same step and model in `rows`, or append a copy of it."""
+	"""Add `new` to the row of the same step and model in `rows`, or
+	append a copy of it."""
 	matches = [row for row in rows if row.step == new.step and row.model == new.model]
 	if not matches:
 		rows.append(new.model_copy())
@@ -108,7 +117,8 @@ def add_llm_usage(rows: list[LlmStepUsage], new: LlmStepUsage) -> None:
 
 
 def list_site_usage(record: ScanRecord) -> list[LlmStepUsage]:
-	"""The LLM calls the site's record holds, per step and model: the gate on every look, and the vision check."""
+	"""The LLM calls the site's record holds, per step and model: the
+	gate on every look, and the vision check."""
 	gates = [record.gate]
 	if record.captcha is not None:
 		gates.extend([record.captcha.first_gate, record.captcha.reload_gate])
@@ -126,7 +136,8 @@ def list_site_usage(record: ScanRecord) -> list[LlmStepUsage]:
 
 
 def append_site(run: RunIndex, site: SiteEntry) -> None:
-	"""Add the site's line, add its LLM usage to the run's totals, and write the index again."""
+	"""Add the site's line, add its LLM usage to the run's totals, and
+	write the index again."""
 	run.sites.append(site)
 	for row in site.llm_usage:
 		add_llm_usage(run.llm_usage, row)
@@ -134,7 +145,8 @@ def append_site(run: RunIndex, site: SiteEntry) -> None:
 
 
 def add_site(run: RunIndex, record: ScanRecord, seal_hash: str, result: ScanResult | None) -> None:
-	"""Add a finished, sealed site with its verdict (None: no verdict yet) and its LLM usage."""
+	"""Add a finished, sealed site with its verdict (None: no verdict
+	yet) and its LLM usage."""
 	site = SiteEntry(
 		scan_id=record.scan_id,
 		url=record.url,
@@ -148,22 +160,24 @@ def add_site(run: RunIndex, record: ScanRecord, seal_hash: str, result: ScanResu
 
 
 def add_aborted_site(run: RunIndex, record: ScanRecord) -> None:
-	"""Add a site the person aborted during the captcha wait: no folder, no seal, listed here only. Its LLM calls
-	still count."""
+	"""Add a site the person aborted during the captcha wait: no
+	folder, no seal, listed here only. Its LLM calls still count."""
 	site_usage = list_site_usage(record)
 	site = SiteEntry(scan_id=record.scan_id, url=record.url, status="aborted", llm_usage=site_usage)
 	append_site(run, site)
 
 
 def end_run(run: RunIndex) -> None:
-	"""Note the end of the run. A run that crashed never gets here, so its `ended_at` stays empty."""
+	"""Note the end of the run. A run that crashed never gets here, so
+	its `ended_at` stays empty."""
 	run.ended_at = datetime.now(UTC)
 	write_run_index(run)
 	log_llm_usage(run)
 
 
 def log_llm_usage(run: RunIndex) -> None:
-	"""Tell the user the run's LLM usage: one line per step and model, then the total."""
+	"""Tell the user the run's LLM usage: one line per step and model,
+	then the total."""
 	for row in run.llm_usage:
 		usage = row.usage
 		log.info(

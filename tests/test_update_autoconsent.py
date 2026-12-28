@@ -46,7 +46,8 @@ def git(folder: Path, *args: str, date: str = OLD_DATE) -> None:
 
 
 def make_repo(folder: Path, date: str = OLD_DATE) -> str:
-	"""A tiny autoconsent look-alike with one tag; returns its file:// address."""
+	"""A tiny autoconsent look-alike with one tag; returns its file://
+	address."""
 	(folder / "rules" / "autoconsent").mkdir(parents=True)
 	(folder / "rules" / "generated").mkdir(parents=True)
 	(folder / "rules" / "autoconsent" / "zeta.json").write_text(json.dumps(FULL_RULE))

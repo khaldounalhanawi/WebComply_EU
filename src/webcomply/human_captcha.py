@@ -31,29 +31,35 @@ RECORDED_OUTCOMES: dict[ChosenCaptchaMode, CaptchaOutcome] = {
 
 
 class CaptchaPrompter(Protocol):
-	"""Talks to the human about captcha sites. The CLI asks in the terminal; the API will use a scan status later.
-	The pipeline never talks to the user itself."""
+	"""Talks to the human about captcha sites. The CLI asks in the
+	terminal; the API will use a scan status later. The pipeline never
+	talks to the user itself."""
 
 	async def confirm_captcha_round(self, count: int) -> bool:
-		"""True: solve the `count` captcha sites now; False: defer them to the pending file."""
+		"""True: solve the `count` captcha sites now; False: defer
+		them to the pending file."""
 		...
 
 	async def ask_to_solve(self, url: str, wait_s: float) -> None:
-		"""Tell the person to solve the captcha of `url` in the browser window within `wait_s` seconds."""
+		"""Tell the person to solve the captcha of `url` in the
+		browser window within `wait_s` seconds."""
 		...
 
 	async def read_command(self) -> str:
-		"""The next line the person typed, trimmed and lowercased (`done`, `abort`, ...). Waits until there is one."""
+		"""The next line the person typed, trimmed and lowercased
+		(`done`, `abort`, ...). Waits until there is one."""
 		...
 
 
 class SiteAbortedError(Exception):
-	"""The person typed `abort`: skip this site and write nothing for it."""
+	"""The person typed `abort`: skip this site and write nothing for
+	it."""
 
 
 async def choose_captcha_mode(count: int, mode: CaptchaMode, prompter: CaptchaPrompter | None) -> ChosenCaptchaMode:
-	"""The mode this run uses for its `count` captcha sites. `skip` and `defer` stay as they are; `ask` asks the
-	human once (solve now or defer), or becomes `no_human` when there is no one to ask."""
+	"""The mode this run uses for its `count` captcha sites. `skip`
+	and `defer` stay as they are; `ask` asks the human once (solve now
+	or defer), or becomes `no_human` when there is no one to ask."""
 	if mode != "ask":
 		return mode
 	if prompter is None:
@@ -65,8 +71,9 @@ async def choose_captcha_mode(count: int, mode: CaptchaMode, prompter: CaptchaPr
 
 
 def mark_captcha_sites(records: list[ScanRecord], mode: ChosenCaptchaMode, scans_dir: Path) -> None:
-	"""For a mode that only records the sites (defer, skip, no_human): note in each record why the captcha stays,
-	and write the pending file when the sites are deferred."""
+	"""For a mode that only records the sites (defer, skip, no_human):
+	note in each record why the captcha stays, and write the pending
+	file when the sites are deferred."""
 	outcome = RECORDED_OUTCOMES[mode]
 	for record in records:
 		if record.gate is None:
@@ -83,8 +90,10 @@ def mark_captcha_sites(records: list[ScanRecord], mode: ChosenCaptchaMode, scans
 async def take_new_look(
 	session: BrowserSession, url: str, settings: WebComplySettings, start: tuple[int, int]
 ) -> tuple[FirstLook, list[str]] | None:
-	"""Read the names of the cookies set while the captcha was solved, then take a new first look (snapshot taken)
-	whose requests and redirect chain begin at `start`. Returns both; None if the window was closed meanwhile."""
+	"""Read the names of the cookies set while the captcha was solved,
+	then take a new first look (snapshot taken) whose requests and
+	redirect chain begin at `start`. Returns both; None if the window
+	was closed meanwhile."""
 	try:
 		cookies = await session.context.cookies()
 		cookie_names = [cookie.get("name", "") for cookie in cookies]
@@ -101,8 +110,10 @@ async def take_new_look(
 async def wait_after_reload(
 	session: BrowserSession, look: FirstLook, url: str, settings: WebComplySettings
 ) -> tuple[FirstLook, list[str]] | None:
-	"""Give the reloaded captcha page `RELOAD_WAIT_S`: a challenge that clears itself navigates away. If the main
-	page moved on, the new look (and the cookies set so far) as in `take_new_look`; otherwise None."""
+	"""Give the reloaded captcha page `RELOAD_WAIT_S`: a challenge
+	that clears itself navigates away. If the main page moved on, the
+	new look (and the cookies set so far) as in `take_new_look`;
+	otherwise None."""
 	if not look.loaded:
 		return None
 	navigations = len(session.recorder.route)
@@ -114,9 +125,11 @@ async def wait_after_reload(
 
 
 def apply_reload(record: ScanRecord, look: FirstLook, gate: GateResult, cookie_names: list[str]) -> None:
-	"""Put the fresh load in the record. The earlier look moves into `record.captcha` as evidence, so `first_look`
-	and `gate` describe the latest look; without a captcha on it, the scan goes on from there. `cookie_names`: set
-	by a challenge that cleared itself, not by the site."""
+	"""Put the fresh load in the record. The earlier look moves into
+	`record.captcha` as evidence, so `first_look` and `gate` describe
+	the latest look; without a captcha on it, the scan goes on from
+	there. `cookie_names`: set by a challenge that cleared itself, not
+	by the site."""
 	if record.gate is None or record.first_look is None:
 		raise ValueError("apply_reload needs the record's first look and gate")
 	outcome: CaptchaOutcome = "captcha_on_reload" if gate.status == "captcha" else "no_captcha_on_reload"
@@ -132,8 +145,10 @@ def apply_reload(record: ScanRecord, look: FirstLook, gate: GateResult, cookie_n
 
 
 class CaptchaWatcher:
-	"""Watches the captcha page while a person solves it, until the page moves on to one without captcha signs, the
-	person types `done` or `abort`, the window is closed, or the one deadline (`captcha_wait_s`) passes."""
+	"""Watches the captcha page while a person solves it, until the
+	page moves on to one without captcha signs, the person types
+	`done` or `abort`, the window is closed, or the one deadline
+	(`captcha_wait_s`) passes."""
 
 	def __init__(
 		self, session: BrowserSession, prompter: CaptchaPrompter, settings: WebComplySettings, url: str
@@ -153,9 +168,11 @@ class CaptchaWatcher:
 		self.closed.set()
 
 	async def watch(self, step: CaptchaStep) -> FirstLook | None:
-		"""Ask the person, wait, and note the human step in `step`. Returns the new first look (snapshot taken, no
-		files written) once the captcha seems solved; None when the wait ran out or the window was closed
-		(`step.ended_by` says which). Raises `SiteAbortedError` on `abort`."""
+		"""Ask the person, wait, and note the human step in `step`.
+		Returns the new first look (snapshot taken, no files written)
+		once the captcha seems solved; None when the wait ran out or
+		the window was closed (`step.ended_by` says which). Raises
+		`SiteAbortedError` on `abort`."""
 		page = self.session.page
 		page.on("framenavigated", self.on_navigated)
 		page.on("close", self.on_closed)
@@ -171,8 +188,10 @@ class CaptchaWatcher:
 			step.ended_at = datetime.now(UTC)
 
 	async def wait_for_solve(self, step: CaptchaStep) -> FirstLook | None:
-		"""Wait until the captcha seems solved, within one deadline that nothing moves. Returns the new look, or None
-		on timeout or a closed window (`step.ended_by` says which); raises `SiteAbortedError` on `abort`."""
+		"""Wait until the captcha seems solved, within one deadline
+		that nothing moves. Returns the new look, or None on timeout
+		or a closed window (`step.ended_by` says which); raises
+		`SiteAbortedError` on `abort`."""
 		deadline = time.monotonic() + self.settings.captcha_wait_s
 		while True:
 			remaining_s = deadline - time.monotonic()
@@ -198,8 +217,9 @@ class CaptchaWatcher:
 			return look
 
 	async def next_event(self, remaining_s: float) -> str:
-		"""Whatever comes first: the window closing, a typed line (returned as typed), the main page navigating, or
-		the deadline ("timeout")."""
+		"""Whatever comes first: the window closing, a typed line
+		(returned as typed), the main page navigating, or the deadline
+		("timeout")."""
 		command = asyncio.ensure_future(self.prompter.read_command())
 		waiters = {
 			asyncio.ensure_future(self.closed.wait()): "window_closed",
@@ -220,15 +240,18 @@ class CaptchaWatcher:
 		return waiters[chosen[0]]
 
 	async def look_at_page(self, event: Literal["done", "navigation"]) -> tuple[FirstLook, list[str]] | None:
-		"""A new look after `done` (it starts now) or a navigation (it starts where that navigation began)."""
+		"""A new look after `done` (it starts now) or a navigation (it
+		starts where that navigation began)."""
 		recorder = self.session.recorder
 		start = recorder.mark_now() if event == "done" else recorder.navigation_start
 		return await take_new_look(self.session, self.url, self.settings, start)
 
 
 def still_captcha(look: FirstLook) -> bool:
-	"""Quick check after the main page navigated during the wait: the plain gate checks (V1–V4, no LLM, no files).
-	A captcha there (a challenge that reloads itself, a wrong answer, another vendor) means keep waiting."""
+	"""Quick check after the main page navigated during the wait: the
+	plain gate checks (V1–V4, no LLM, no files). A captcha there (a
+	challenge that reloads itself, a wrong answer, another vendor)
+	means keep waiting."""
 	quick_gate = check_validity(look)
 	if quick_gate.status != "captcha":
 		return False
@@ -237,8 +260,9 @@ def still_captcha(look: FirstLook) -> bool:
 
 
 def apply_human_step(record: ScanRecord, look: FirstLook, gate: GateResult) -> None:
-	"""Put the look after the human step in the record: the captcha page moves to `captcha_looks`, and the new look
-	is judged on its own from here on. A captcha on it ends the site."""
+	"""Put the look after the human step in the record: the captcha
+	page moves to `captcha_looks`, and the new look is judged on its
+	own from here on. A captcha on it ends the site."""
 	step = record.captcha
 	if step is None or record.first_look is None:
 		raise ValueError("apply_human_step needs the record's captcha step and first look")

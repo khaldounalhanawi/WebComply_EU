@@ -30,8 +30,9 @@ HumanAction = Callable[[Page], Coroutine[Any, Any, None]]
 
 
 class FakePrompter:
-	"""Stands in for the person: answers the 'solve now?' question, does `action` in the captcha page when asked to
-	solve it, and types `commands` one by one (then nothing more)."""
+	"""Stands in for the person: answers the 'solve now?' question,
+	does `action` in the captcha page when asked to solve it, and
+	types `commands` one by one (then nothing more)."""
 
 	def __init__(
 		self,
@@ -76,7 +77,8 @@ async def close_window(page: Page) -> None:
 
 
 async def close_during_check(page: Page) -> None:
-	"""The page moves on to another challenge that loads slowly; the window is closed while the tool checks it."""
+	"""The page moves on to another challenge that loads slowly; the
+	window is closed while the tool checks it."""
 	await asyncio.sleep(0.3)
 	await page.evaluate("location.href = '/challenge-slow'")
 	await asyncio.sleep(1)
@@ -84,7 +86,8 @@ async def close_during_check(page: Page) -> None:
 
 
 async def reveal_page(page: Page) -> None:
-	"""A captcha that disappears without a navigation: the page shows its content in place."""
+	"""A captcha that disappears without a navigation: the page shows
+	its content in place."""
 	await page.evaluate("document.body.innerHTML = '<h1>Welcome</h1><p>' + 'Real content. '.repeat(30) + '</p>'")
 
 
@@ -200,6 +203,7 @@ async def test_unsolved_captcha_ends_after_the_deadline(
 	prompter = FakePrompter(commands=["hello"])  # not a command: the wait goes on
 	records = await scan_multiple([f"{site_url}/challenge"], ScannerSetup(settings=settings), browser, prompter)
 	record = records[0]
+
 	assert prompter.asked == [f"{site_url}/challenge"]
 	assert record.gate is not None
 	assert record.gate.status == "captcha"
@@ -229,6 +233,7 @@ async def test_deferred_captcha_site_is_not_loaded_again(
 	url = f"{site_url}/challenge"
 	records = await scan_multiple([url], ScannerSetup(settings=settings), browser, FakePrompter(False))
 	record = records[0]
+
 	assert record.captcha is not None
 	assert record.captcha.outcome == "deferred"
 	assert not (record.scan_dir / "screenshots/02_captcha_reload.png").exists()
@@ -329,6 +334,7 @@ async def test_solved_captcha_gives_a_new_first_look(
 	records = await scan_multiple([f"{site_url}/captcha-solve"], ScannerSetup(settings=settings), browser, prompter)
 	record = records[0]
 	step = record.captcha
+
 	assert step is not None
 	assert step.outcome == "solved"
 	assert step.ended_by == "navigation"

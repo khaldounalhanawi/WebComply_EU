@@ -18,7 +18,8 @@ DELIMITER = re.compile(r"</?\s*website_content\s*>", re.IGNORECASE)
 
 
 def describe_model(agent: Agent[None, Any]) -> str:
-	"""The model's name for the evidence, e.g. `anthropic:claude-haiku-5-5`."""
+	"""The model's name for the evidence, e.g.
+	`anthropic:claude-haiku-5-5`."""
 	model = agent.model
 	if isinstance(model, Model):
 		return f"{model.system}:{model.model_name}"
@@ -26,14 +27,16 @@ def describe_model(agent: Agent[None, Any]) -> str:
 
 
 def describe_llm_error(error: Exception) -> str:
-	"""One line about a failed call. Provider messages don't contain the key."""
+	"""One line about a failed call. Provider messages don't contain
+	the key."""
 	message = " ".join(str(error).split())
 	return f"{type(error).__name__}: {message}"[:200]
 
 
 def measure_usage(usage: RunUsage, started: float) -> LlmUsage:
-	"""The usage of one LLM step for its record: Pydantic AI's counts for all attempts, and the seconds since the
-	monotonic time `started`."""
+	"""The usage of one LLM step for its record: Pydantic AI's counts
+	for all attempts, and the seconds since the monotonic time
+	`started`."""
 	return LlmUsage(
 		requests=usage.requests,
 		input_tokens=usage.input_tokens,
@@ -43,8 +46,9 @@ def measure_usage(usage: RunUsage, started: float) -> LlmUsage:
 
 
 async def ping_model(agent: Agent[None, Any]) -> tuple[str | None, LlmUsage]:
-	"""Startup check: one tiny call to the agent's model. Returns why it failed (None if it answered) and the call's
-	usage, which counts toward the bill either way."""
+	"""Startup check: one tiny call to the agent's model. Returns why
+	it failed (None if it answered) and the call's usage, which counts
+	toward the bill either way."""
 	usage = RunUsage()
 	started = time.monotonic()
 	problem = None

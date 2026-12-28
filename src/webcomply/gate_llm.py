@@ -51,7 +51,8 @@ type GateAgent = Agent[None, PageVerdict]
 
 
 def create_gate_agent(model: Model | str) -> GateAgent:
-	"""The V5 agent. The model is checked when it is first used (startup check), not here."""
+	"""The V5 agent. The model is checked when it is first used
+	(startup check), not here."""
 	return Agent(
 		model,
 		output_type=PageVerdict,
@@ -63,7 +64,8 @@ def create_gate_agent(model: Model | str) -> GateAgent:
 
 
 def clean_text(text: str) -> str:
-	"""Website text made safe to send: no hidden characters, no fake delimiters, whitespace squeezed."""
+	"""Website text made safe to send: no hidden characters, no fake
+	delimiters, whitespace squeezed."""
 	visible = HIDDEN_CHARS.sub("", text)
 	undelimited = DELIMITER.sub("", visible)
 	spaced = re.sub(r"[ \t]+", " ", undelimited)
@@ -71,7 +73,8 @@ def clean_text(text: str) -> str:
 
 
 def build_prompt(first_look: FirstLook) -> str:
-	"""Host, status and title, then the overlay text and the start of the page text, within `TEXT_BUDGET`."""
+	"""Host, status and title, then the overlay text and the start of
+	the page text, within `TEXT_BUDGET`."""
 	host = urlsplit(first_look.final_url or "").hostname or "unknown"
 	title = clean_text(first_look.title or "")
 	overlay = clean_text(first_look.overlay_text or "")
@@ -86,10 +89,12 @@ def build_prompt(first_look: FirstLook) -> str:
 
 
 async def ask_gate_llm(agent: GateAgent, first_look: FirstLook) -> LlmCallRecord:
-	"""V5: ask the LLM what the page is. Never raises: after `ATTEMPTS` failures, `error` says why."""
+	"""V5: ask the LLM what the page is. Never raises: after
+	`ATTEMPTS` failures, `error` says why."""
 	prompt = build_prompt(first_look)
 	model = describe_model(agent)
 	llm_call = LlmCallRecord(model=model, prompt_hash=PROMPT_HASH, prompt=prompt)
+
 	usage = RunUsage()
 	started = time.monotonic()
 	for attempt in range(1, ATTEMPTS + 1):

@@ -134,7 +134,8 @@ def test_reload_without_captcha_is_judged_by_the_new_look() -> None:
 
 
 def make_vision_record(verdict: Literal["error_page", "no_consent_banner"], unsure: VisionUnsure | None) -> ScanRecord:
-	"""A scan whose gate passed and whose vision check (node 7) answered `verdict`."""
+	"""A scan whose gate passed and whose vision check (node 7)
+	answered `verdict`."""
 	answer = VisionAnswer(seen="a white page with a message", verdict=verdict, short_reason="Access denied page")
 	vision = VisionResult(model="test", prompt_hash="0", prompt="", answer=answer, unsure=unsure)
 	record = make_record(GateResult(status="valid", reason="V5: normal"))

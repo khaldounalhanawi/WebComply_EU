@@ -6,7 +6,8 @@ from webcomply.active_scan import LOG_FILE, current_scan_dir
 
 
 class ScanLogHandler(logging.Handler):
-	"""Append every log record to `scan.log` in the folder of the running scan; ignore records outside a scan."""
+	"""Append every log record to `scan.log` in the folder of the
+	running scan; ignore records outside a scan."""
 
 	def emit(self, record: logging.LogRecord) -> None:
 		scan_dir = current_scan_dir.get()
@@ -20,8 +21,9 @@ class ScanLogHandler(logging.Handler):
 
 
 def setup_logging(verbose: bool = False) -> None:
-	"""Console via rich (INFO, or DEBUG with `verbose`) and a DEBUG `scan.log` in each scan folder. Only our own
-	`webcomply.*` loggers go down to DEBUG; libraries log only warnings and errors."""
+	"""Console via rich (INFO, or DEBUG with `verbose`) and a DEBUG
+	`scan.log` in each scan folder. Only our own `webcomply.*` loggers
+	go down to DEBUG; libraries log only warnings and errors."""
 	console = RichHandler(show_path=False, rich_tracebacks=True)
 	console.setFormatter(logging.Formatter("%(message)s"))
 	console.setLevel(logging.DEBUG if verbose else logging.INFO)

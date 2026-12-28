@@ -6,7 +6,8 @@ from pydantic import BaseModel, Field, computed_field
 
 
 class RequestEntry(BaseModel):
-	"""One request the browser sent, with the answer it got. The recorder adds one entry per request."""
+	"""One request the browser sent, with the answer it got. The
+	recorder adds one entry per request."""
 
 	url: str
 	domain: str  # registrable domain, e.g. `google-analytics.com`
@@ -33,14 +34,16 @@ class CookieEntry(BaseModel):
 
 
 class FrameEntry(BaseModel):
-	"""An iframe on the page: its address and the text it shows (consent banners often live in one)."""
+	"""An iframe on the page: its address and the text it shows
+	(consent banners often live in one)."""
 
 	url: str
 	text: str | None  # None: the frame could not be read (gone, or still navigating)
 
 
 class DownloadEntry(BaseModel):
-	"""A file the site tried to send. Kept only when `allow_downloads` is on (saved and hashed in step 3)."""
+	"""A file the site tried to send. Kept only when `allow_downloads`
+	is on (saved and hashed in step 3)."""
 
 	file_name: str
 	url: str
@@ -52,7 +55,8 @@ class DownloadEntry(BaseModel):
 
 
 class PopupEntry(BaseModel):
-	"""A popup window the site tried to open. A note for the report, not a rule result (no rule covers it)."""
+	"""A popup window the site tried to open. A note for the report,
+	not a rule result (no rule covers it)."""
 
 	url: str  # where the popup was going
 	time: datetime  # UTC
@@ -60,7 +64,8 @@ class PopupEntry(BaseModel):
 
 
 class FirstLook(BaseModel):
-	"""What the first visit to the site showed, before any click. Node 1 fills it; the gate (node 2) reads it."""
+	"""What the first visit to the site showed, before any click. Node
+	1 fills it; the gate (node 2) reads it."""
 
 	attempts: int
 	error: str | None = None  # why the page could not be opened; None when it loaded
@@ -91,13 +96,15 @@ class FirstLook(BaseModel):
 	@computed_field
 	@property
 	def loaded(self) -> bool:
-		"""True when the page was opened; False when `error` says why not."""
+		"""True when the page was opened; False when `error` says why
+		not."""
 		return self.error is None
 
 	@computed_field
 	@property
 	def third_party_requests(self) -> int:
-		"""How many requests went to other sites than the final one (gate V4)."""
+		"""How many requests went to other sites than the final one
+		(gate V4)."""
 		return sum(1 for entry in self.requests if entry.third_party)
 
 	@computed_field
@@ -109,7 +116,8 @@ class FirstLook(BaseModel):
 
 
 class LlmUsage(BaseModel):
-	"""Requests, tokens and seconds of one LLM step with all its attempts, or a sum of several."""
+	"""Requests, tokens and seconds of one LLM step with all its
+	attempts, or a sum of several."""
 
 	requests: int = 0
 	input_tokens: int = 0
@@ -136,7 +144,8 @@ class LlmStepUsage(BaseModel):
 
 
 class LlmCallRecord(BaseModel):
-	"""Record of one LLM call for the evidence: what was sent and what came back (gate V5; later other LLM steps)."""
+	"""Record of one LLM call for the evidence: what was sent and what
+	came back (gate V5; later other LLM steps)."""
 
 	model: str  # e.g. `anthropic:claude-haiku-5-5`
 	prompt_hash: str  # SHA-256 of the instructions, so a changed prompt shows up in the evidence
@@ -148,7 +157,8 @@ class LlmCallRecord(BaseModel):
 
 
 class GateResult(BaseModel):
-	"""The validity gate's answer (node 2): did the first look see the real site?"""
+	"""The validity gate's answer (node 2): did the first look see the
+	real site?"""
 
 	status: Literal["valid", "captcha", "blocked"]  # blocked also covers error pages and pages that did not load
 	rule: str | None = None  # the rule that decided, e.g. `V2`; None: the page did not load, or nothing was found
@@ -172,8 +182,10 @@ CaptchaOutcome = Literal[
 
 
 class CaptchaStep(BaseModel):
-	"""What node 3 did with a site the gate called captcha. `ScanRecord.first_look` and `gate` always describe the
-	latest look; the looks that showed a captcha before it are kept here as evidence."""
+	"""What node 3 did with a site the gate called captcha.
+	`ScanRecord.first_look` and `gate` always describe the latest
+	look; the looks that showed a captcha before it are kept here as
+	evidence."""
 
 	outcome: CaptchaOutcome
 	# skipped: `--captcha skip`; no_human: `ask`, but headless or no terminal; deferred: written to the pending file;
@@ -194,7 +206,8 @@ class CaptchaStep(BaseModel):
 
 
 class BoundingBox(BaseModel):
-	"""Where an element sits on the screen, in CSS pixels from the top left of the viewport."""
+	"""Where an element sits on the screen, in CSS pixels from the top
+	left of the viewport."""
 
 	x: float
 	y: float
@@ -208,7 +221,8 @@ HiddenReason = Literal["not_rendered", "invisible", "transparent", "zero_size", 
 
 
 class BannerButton(BaseModel):
-	"""A button or link inside a banner, as Chromium's accessibility tree has it."""
+	"""A button or link inside a banner, as Chromium's accessibility
+	tree has it."""
 
 	role: str  # `button` or `link`
 	name: str  # its accessible name, which can differ from its text (a longer `aria-label`)
@@ -216,7 +230,8 @@ class BannerButton(BaseModel):
 
 
 class BannerHit(BaseModel):
-	"""A consent banner seen on the screen (node 5; later also node 6 and node 7)."""
+	"""A consent banner seen on the screen (node 5; later also node 6
+	and node 7)."""
 
 	# detector: the quick check (node 5); cmp_rules: autoconsent's rules (node 6 step 1); deep_search: node 6 step 2;
 	# accessibility_tree: node 6 step 3. llm_vision: the vision check (node 7), when nothing else found one
@@ -236,7 +251,8 @@ class BannerHit(BaseModel):
 
 
 class ButtonSeen(BaseModel):
-	"""One button of a banner as the vision call (node 7) saw it. Screenshot pixels are CSS pixels here."""
+	"""One button of a banner as the vision call (node 7) saw it.
+	Screenshot pixels are CSS pixels here."""
 
 	name: str | None = Field(
 		description="The button's name copied exactly from the accessibility tree; null if the tree does not have it."
@@ -246,8 +262,9 @@ class ButtonSeen(BaseModel):
 
 
 class VisionAnswer(BaseModel):
-	"""The vision LLM's answer (structured output, node 7). `seen` comes first, so the model says what is on the
-	screen before it picks a verdict (models write the fields in order)."""
+	"""The vision LLM's answer (structured output, node 7). `seen`
+	comes first, so the model says what is on the screen before it
+	picks a verdict (models write the fields in order)."""
 
 	seen: str = Field(
 		description="First, one line: which layer or popup is on top of the page, if any, and what it is about."
@@ -265,7 +282,8 @@ class VisionAnswer(BaseModel):
 
 
 class TreeSent(BaseModel):
-	"""How much of one accessibility file went into the vision call."""
+	"""How much of one accessibility file went into the vision
+	call."""
 
 	file: str  # e.g. `accessibility/01_page.yaml`
 	sent_chars: int
@@ -280,7 +298,8 @@ VisionUnsure = Literal["unclear", "disagreed", "tree_disagrees", "not_available"
 
 
 class ButtonFound(BaseModel):
-	"""A button the vision check named, found in the page by its role and exact name: its real box (node 7)."""
+	"""A button the vision check named, found in the page by its role
+	and exact name: its real box (node 7)."""
 
 	role: Literal["accept", "reject", "settings"]
 	name: str  # the accessible name the model copied from the tree
@@ -289,7 +308,8 @@ class ButtonFound(BaseModel):
 
 
 class VisionResult(BaseModel):
-	"""Record of the vision call (node 7) for the evidence: what was sent, what came back, and whether it is sure."""
+	"""Record of the vision call (node 7) for the evidence: what was
+	sent, what came back, and whether it is sure."""
 
 	model: str  # e.g. `anthropic:claude-haiku-5-5`
 	prompt_hash: str  # SHA-256 of the instructions, so a changed prompt shows up in the evidence
@@ -312,14 +332,16 @@ BannerUnsure = Literal["unclear", "disagreed", "tree_disagrees", "not_available"
 
 
 class AccessibilityFile(BaseModel):
-	"""The accessibility tree of one frame (roles, names, nesting), as Playwright's ARIA snapshot (YAML)."""
+	"""The accessibility tree of one frame (roles, names, nesting), as
+	Playwright's ARIA snapshot (YAML)."""
 
 	frame_url: str | None  # None: the page itself; the tree of a page does not go into its iframes
 	file: str  # inside the scan folder, e.g. `accessibility/01_page.yaml`
 
 
 class BannerSearch(BaseModel):
-	"""What the banner detector (node 5) looked for after a valid gate, and what it saw."""
+	"""What the banner detector (node 5) looked for after a valid
+	gate, and what it saw."""
 
 	started_at: datetime  # UTC, right after the gate
 	ended_at: datetime | None = None  # UTC: when the search ended, its files written
@@ -339,8 +361,10 @@ class BannerSearch(BaseModel):
 
 
 class ScanRecord(BaseModel):
-	"""The facts of one scan, written to `scan_record.json` and sealed by node 13. Nodes 1–12 add their own fields;
-	judgments (verdict, rule results, findings) go to `result.json` and later files outside the seal."""
+	"""The facts of one scan, written to `scan_record.json` and sealed
+	by node 13. Nodes 1–12 add their own fields; judgments (verdict,
+	rule results, findings) go to `result.json` and later files
+	outside the seal."""
 
 	scan_id: str
 	url: str
@@ -372,8 +396,10 @@ ReasonCode = Literal[
 
 
 class ScanResult(BaseModel):
-	"""The verdict on one scan, written to `result.json` next to the sealed files. It can be judged again (e.g. after
-	a `rules.yaml` change) without touching the evidence, and cites the seal hash of the facts it is based on."""
+	"""The verdict on one scan, written to `result.json` next to the
+	sealed files. It can be judged again (e.g. after a `rules.yaml`
+	change) without touching the evidence, and cites the seal hash of
+	the facts it is based on."""
 
 	scan_id: str
 	url: str

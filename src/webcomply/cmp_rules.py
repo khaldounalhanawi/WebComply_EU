@@ -9,13 +9,15 @@ LOCK_FILE = "lock.json"
 
 
 class CmpRulesError(Exception):
-	"""The shipped autoconsent rules can't be used; the message says why."""
+	"""The shipped autoconsent rules can't be used; the message says
+	why."""
 
 
 @dataclass(frozen=True, eq=False)
 class CmpRules:
-	"""The pinned autoconsent rules (detection parts only), loaded once per run. Rules for a site (`urlPattern`)
-	come first, then the general ones, as in autoconsent."""
+	"""The pinned autoconsent rules (detection parts only), loaded
+	once per run. Rules for a site (`urlPattern`) come first, then the
+	general ones, as in autoconsent."""
 
 	version: str  # the release tag, e.g. "v18.9.0"
 	commit: str
@@ -29,7 +31,8 @@ class CmpRules:
 
 
 def load_cmp_rules() -> CmpRules:
-	"""Read the shipped rules and refuse them if their SHA-256 is not the one approved in `lock.json`."""
+	"""Read the shipped rules and refuse them if their SHA-256 is not
+	the one approved in `lock.json`."""
 	folder = files("webcomply") / "rules" / "autoconsent"
 	try:
 		lock = json.loads((folder / LOCK_FILE).read_text(encoding="utf-8"))
@@ -40,6 +43,7 @@ def load_cmp_rules() -> CmpRules:
 	if digest != lock["sha256"]:
 		message = f"{RULES_FILE} has SHA-256 {digest}, but {LOCK_FILE} approves {lock['sha256']}"
 		raise CmpRulesError(f"the autoconsent rules were changed: {message}; run scripts/update_autoconsent.py")
+
 	rules = json.loads(data)
 	rules.sort(key=lambda rule: not rule.get("runContext", {}).get("urlPattern"))
 	page_rules = [rule for rule in rules if rule.get("runContext", {}).get("main", True)]

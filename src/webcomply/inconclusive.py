@@ -17,7 +17,8 @@ CAPTCHA_ENDINGS: dict[CaptchaOutcome, tuple[ReasonCode, str]] = {
 
 
 def find_gate_reason(gate: GateResult) -> ReasonCode | None:
-	"""The reason code of a gate that blocked the page; None when the gate did not block it."""
+	"""The reason code of a gate that blocked the page; None when the
+	gate did not block it."""
 	if gate.status != "blocked":
 		return None
 	if gate.rule is None:
@@ -32,8 +33,9 @@ def find_gate_reason(gate: GateResult) -> ReasonCode | None:
 
 
 def find_reason(record: ScanRecord, gate: GateResult) -> tuple[ReasonCode | None, str]:
-	"""Why the scan never saw the real site: reason code and readable reason. The code is None when it did see it,
-	or its captcha step has not ended yet."""
+	"""Why the scan never saw the real site: reason code and readable
+	reason. The code is None when it did see it, or its captcha step
+	has not ended yet."""
 	step = record.captcha
 	if step is not None and step.outcome in CAPTCHA_ENDINGS:
 		reason_code, text = CAPTCHA_ENDINGS[step.outcome]
@@ -47,8 +49,10 @@ def find_reason(record: ScanRecord, gate: GateResult) -> tuple[ReasonCode | None
 
 
 def build_inconclusive(record: ScanRecord) -> ScanResult | None:
-	"""Node 4: the verdict on a scan that never saw the real site (INCONCLUSIVE, every rule INCONCLUSIVE), or on a
-	deferred captcha site (pending). None when the scan saw the real site, or its captcha step has not ended yet."""
+	"""Node 4: the verdict on a scan that never saw the real site
+	(INCONCLUSIVE, every rule INCONCLUSIVE), or on a deferred captcha
+	site (pending). None when the scan saw the real site, or its
+	captcha step has not ended yet."""
 	gate = record.gate
 	if gate is None:
 		return None

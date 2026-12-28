@@ -13,7 +13,8 @@ CaptchaMode = Literal["ask", "defer", "skip"]  # what to do with captcha sites (
 
 
 class WebComplySettings(BaseSettings):
-	"""All WebComply settings. Read from `WEBCOMPLY_*` environment variables, then `.env`."""
+	"""All WebComply settings. Read from `WEBCOMPLY_*` environment
+	variables, then `.env`."""
 
 	model_config = SettingsConfigDict(env_prefix="WEBCOMPLY_", env_file=".env", extra="ignore")
 	scans_dir: Path = Path("scans")
@@ -42,7 +43,8 @@ class WebComplySettings(BaseSettings):
 
 @dataclass(frozen=True)
 class ScannerSetup:
-	"""How the scanner is set up; shared by all scans of one CLI run or API process (later: more agents, models)."""
+	"""How the scanner is set up; shared by all scans of one CLI run
+	or API process (later: more agents, models)."""
 
 	settings: WebComplySettings
 	gate_agent: GateAgent | None = None  # None: AI is off, the gate skips V5

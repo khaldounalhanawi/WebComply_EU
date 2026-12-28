@@ -46,7 +46,8 @@ log = logging.getLogger(__name__)
 
 
 def create_scan_record(url: str, scans_dir: Path) -> ScanRecord:
-	"""Give the scan an ID like `20261215T164500Z_example.com` and create its folder under `scans_dir`."""
+	"""Give the scan an ID like `20261215T164500Z_example.com` and
+	create its folder under `scans_dir`."""
 	started_at = datetime.now(UTC)
 	base_id = f"{started_at:%Y%m%dT%H%M%SZ}_{urlsplit(url).hostname}"
 	scan_id = base_id
@@ -69,8 +70,9 @@ def create_scan_record(url: str, scans_dir: Path) -> ScanRecord:
 
 
 async def look_at_site(browser: Browser, record: ScanRecord, setup: ScannerSetup) -> tuple[BrowserSession, FirstLook]:
-	"""Node 1 in a fresh context: load the site, take the first look and write its files. Returns the open session
-	and the look; the caller closes the session."""
+	"""Node 1 in a fresh context: load the site, take the first look
+	and write its files. Returns the open session and the look; the
+	caller closes the session."""
 	settings = setup.settings
 	files = FIRST_LOOK_FILES
 	session, first_look = await load_site(browser, record.url, settings, record.scan_dir, files.har_prefix)
@@ -85,13 +87,15 @@ async def look_at_site(browser: Browser, record: ScanRecord, setup: ScannerSetup
 
 
 async def handle_valid_page(session: BrowserSession, record: ScanRecord, setup: ScannerSetup) -> None:
-	"""Nodes 5–12 on a page that passed the gate, while its session is still open."""
+	"""Nodes 5–12 on a page that passed the gate, while its session is
+	still open."""
 	await detect_banner(session.page, record, setup)
 
 
 async def detect_banner(page: Page, record: ScanRecord, setup: ScannerSetup) -> None:
-	"""Nodes 5–7: search for the banner, then run the vision check (node 7) if the search found nothing and did not
-	stop on an error."""
+	"""Nodes 5–7: search for the banner, then run the vision check
+	(node 7) if the search found nothing and did not stop on an
+	error."""
 	if record.first_look is None:
 		return
 	settings = setup.settings
@@ -104,7 +108,8 @@ async def detect_banner(page: Page, record: ScanRecord, setup: ScannerSetup) -> 
 
 
 def note_look(look: FirstLook, scan_dir: Path, files: PageFiles) -> None:
-	"""Tell the user what a look found and write its page code and screenshot under `files`."""
+	"""Tell the user what a look found and write its page code and
+	screenshot under `files`."""
 	log_first_look(look)
 	log_snapshot(look)
 	write_page_files(look, scan_dir, files)
@@ -113,8 +118,10 @@ def note_look(look: FirstLook, scan_dir: Path, files: PageFiles) -> None:
 def finish_site(
 	record: ScanRecord, settings: WebComplySettings, browser_version: str, run: RunIndex | None = None
 ) -> None:
-	"""End one site: seal its folder (node 13), write `result.json` with the seal hash when there is a verdict (for
-	now only INCONCLUSIVE and pending, node 4), and add the site to `run`, if given."""
+	"""End one site: seal its folder (node 13), write `result.json`
+	with the seal hash when there is a verdict (for now only
+	INCONCLUSIVE and pending, node 4), and add the site to `run`, if
+	given."""
 	token = current_scan_dir.set(record.scan_dir)
 	try:
 		seal_hash = seal_scan_folder(record, settings, browser_version)
@@ -131,9 +138,11 @@ def finish_site(
 
 
 async def scan(url: str, setup: ScannerSetup, browser: Browser) -> ScanRecord:
-	"""Scan one clean URL (see `urls.clean_url`) in a fresh context of the shared `browser`: first look, gate
-	(node 2), and on a valid page nodes 5–12 while it is still open. Always writes `scan_record.json`; the site is
-	finished by the caller (`scan_multiple`)."""
+	"""Scan one clean URL (see `urls.clean_url`) in a fresh context of
+	the shared `browser`: first look, gate (node 2), and on a valid
+	page nodes 5–12 while it is still open. Always writes
+	`scan_record.json`; the site is finished by the caller
+	(`scan_multiple`)."""
 	settings = setup.settings
 	record = create_scan_record(url, settings.scans_dir)
 	token = current_scan_dir.set(record.scan_dir)
@@ -164,9 +173,11 @@ async def scan(url: str, setup: ScannerSetup, browser: Browser) -> ScanRecord:
 async def solve_with_human(
 	session: BrowserSession, record: ScanRecord, setup: ScannerSetup, prompter: CaptchaPrompter
 ) -> GateResult:
-	"""Node 3: wait for a person to solve the captcha in this session, then take a new look at the page and run the
-	full gate on it. Returns the gate result of the latest look: the new one, or the captcha one when unsolved.
-	Raises `SiteAbortedError` when the person types `abort`."""
+	"""Node 3: wait for a person to solve the captcha in this session,
+	then take a new look at the page and run the full gate on it.
+	Returns the gate result of the latest look: the new one, or the
+	captcha one when unsolved. Raises `SiteAbortedError` when the
+	person types `abort`."""
 	step = record.captcha
 	captcha_gate = record.gate
 	if step is None or captcha_gate is None:
@@ -186,8 +197,10 @@ async def solve_with_human(
 async def revisit_captcha_site(
 	record: ScanRecord, setup: ScannerSetup, browser: Browser, prompter: CaptchaPrompter
 ) -> None:
-	"""Node 3: load a captcha site again in a fresh context, give a self-clearing challenge 2 s, and run the gate.
-	Still a captcha: a person solves it in this context. Then the latest gate result decides what happens next."""
+	"""Node 3: load a captcha site again in a fresh context, give a
+	self-clearing challenge 2 s, and run the gate. Still a captcha: a
+	person solves it in this context. Then the latest gate result
+	decides what happens next."""
 	settings = setup.settings
 	files = CAPTCHA_RELOAD_FILES
 	session, look = await load_site(browser, record.url, settings, record.scan_dir, files.har_prefix)
@@ -201,6 +214,7 @@ async def revisit_captcha_site(
 		note_look(look, record.scan_dir, files)
 		gate = await run_gate(look, setup.gate_agent)
 		apply_reload(record, look, gate, cookie_names)
+
 		if gate.status == "captcha":
 			gate = await solve_with_human(session, record, setup, prompter)
 		match gate.status:
@@ -216,8 +230,8 @@ async def revisit_captcha_site(
 async def handle_captcha_site(
 	record: ScanRecord, setup: ScannerSetup, browser: Browser, prompter: CaptchaPrompter, run: RunIndex
 ) -> bool:
-	"""Reload and finish one captcha site of the round. Returns False when the person typed `abort`: its scan folder
-	is then deleted."""
+	"""Reload and finish one captcha site of the round. Returns False
+	when the person typed `abort`: its scan folder is then deleted."""
 	aborted = False
 	token = current_scan_dir.set(record.scan_dir)
 	try:
@@ -245,9 +259,10 @@ async def handle_captcha_sites(
 	prompter: CaptchaPrompter | None,
 	run: RunIndex,
 ) -> set[str]:
-	"""Node 3, after all other sites: by `captcha_mode`, a person solves the captchas now, or the sites are only
-	recorded (skip, deferred to the pending file, or no one to ask). Returns the IDs of the sites the person
-	aborted (nothing is kept for them)."""
+	"""Node 3, after all other sites: by `captcha_mode`, a person
+	solves the captchas now, or the sites are only recorded (skip,
+	deferred to the pending file, or no one to ask). Returns the IDs
+	of the sites the person aborted (nothing is kept for them)."""
 	settings = setup.settings
 	mode = await choose_captcha_mode(len(records), settings.captcha_mode, prompter)
 	if mode != "solve" or prompter is None:
@@ -278,9 +293,11 @@ async def scan_multiple(
 	rejected: list[RejectedLine] | None = None,
 	startup_usage: list[LlmStepUsage] | None = None,
 ) -> list[ScanRecord]:
-	"""Scan clean URLs one after another, pausing `pause_s` between sites; captcha sites are handled at the end
-	(node 3). Writes the run index `scans/runs/<run_id>.json` with the `rejected` lines of the URL file and the LLM
-	usage of the startup check. Returns the records of all sites not aborted."""
+	"""Scan clean URLs one after another, pausing `pause_s` between
+	sites; captcha sites are handled at the end (node 3). Writes the
+	run index `scans/runs/<run_id>.json` with the `rejected` lines of
+	the URL file and the LLM usage of the startup check. Returns the
+	records of all sites not aborted."""
 	run = start_run(setup.settings, rejected or [], startup_usage)
 	log.info("run %s: index at %s", run.run_id, run.path)
 	records = []
@@ -296,6 +313,7 @@ async def scan_multiple(
 				captcha_records.append(record)  # solved after the batch, in handle_captcha_sites
 			case GateResult(status="valid" | "blocked"):
 				finish_site(record, setup.settings, browser.version, run)
+
 	aborted = set()
 	if captcha_records:
 		aborted = await handle_captcha_sites(captcha_records, setup, browser, prompter, run)

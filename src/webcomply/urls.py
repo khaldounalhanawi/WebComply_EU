@@ -24,10 +24,12 @@ FILE_ENDINGS = {
 
 
 def clean_url(raw: str) -> str:
-	"""Turn user input like ` Example.com/page#top ` into `https://example.com/page`.
+	"""Turn user input like ` Example.com/page#top ` into
+	`https://example.com/page`.
 
-	Adds `https://` when no scheme is given, lowercases scheme and host, drops the fragment.
-	Raises ValueError for anything that is not a valid http(s) address of a site.
+	Adds `https://` when no scheme is given, lowercases scheme and
+	host, drops the fragment. Raises ValueError for anything that is
+	not a valid http(s) address of a site.
 	"""
 	text = raw.strip()
 	if not text:
@@ -36,6 +38,7 @@ def clean_url(raw: str) -> str:
 		raise ValueError(f"spaces are not allowed in a URL: {raw!r}")
 	if "://" not in text:
 		text = "https://" + text
+
 	parts = urlsplit(text)
 	scheme = parts.scheme.lower()
 	if scheme not in ("http", "https"):
@@ -47,7 +50,8 @@ def clean_url(raw: str) -> str:
 
 
 def check_not_a_file(path: str, raw: str) -> None:
-	"""Raise ValueError if the path ends in a file ending like `.exe` or `.pdf` (case ignored)."""
+	"""Raise ValueError if the path ends in a file ending like `.exe`
+	or `.pdf` (case ignored)."""
 	last_part = path.rsplit("/", 1)[-1].lower()
 	ending = Path(last_part).suffix
 	if ending in FILE_ENDINGS:
@@ -55,7 +59,8 @@ def check_not_a_file(path: str, raw: str) -> None:
 
 
 def check_netloc(parts: SplitResult, raw: str) -> None:
-	"""Raise ValueError unless the URL has a valid host, an optional valid port, and no user name or password."""
+	"""Raise ValueError unless the URL has a valid host, an optional
+	valid port, and no user name or password."""
 	if not parts.hostname:
 		raise ValueError(f"no host in URL: {raw!r}")
 	if parts.username is not None:  # also catches `mailto:me@example.com`, read as user `mailto`
@@ -68,7 +73,8 @@ def check_netloc(parts: SplitResult, raw: str) -> None:
 
 
 def check_host_name(host: str, raw: str) -> None:
-	"""Raise ValueError unless `host` is localhost, an IP address, or a domain name like `example.com`."""
+	"""Raise ValueError unless `host` is localhost, an IP address, or
+	a domain name like `example.com`."""
 	if host == "localhost":
 		return
 	try:
@@ -95,14 +101,16 @@ def _domain_extractor() -> tldextract.TLDExtract:
 
 
 def find_site_domain(url: str) -> str:
-	"""Registrable domain of a URL (`shop.example.co.uk` -> `example.co.uk`); the host itself for IPs and localhost."""
+	"""Registrable domain of a URL (`shop.example.co.uk` ->
+	`example.co.uk`); the host itself for IPs and localhost."""
 	host = urlsplit(url).hostname or ""
 	domain = _domain_extractor()(host).top_domain_under_public_suffix
 	return domain or host
 
 
 def read_url_file(path: Path) -> list[str]:
-	"""Lines of a URL list file, skipping blank lines and `#` comments. The URLs are not cleaned yet."""
+	"""Lines of a URL list file, skipping blank lines and `#`
+	comments. The URLs are not cleaned yet."""
 	urls = []
 	for line in path.read_text(encoding="utf-8").splitlines():
 		text = line.strip()
@@ -112,7 +120,8 @@ def read_url_file(path: Path) -> list[str]:
 
 
 def is_local_host(host: str) -> bool:
-	"""True for the user's own machine or network: localhost, `.local` names, private and link-local IPs."""
+	"""True for the user's own machine or network: localhost, `.local`
+	names, private and link-local IPs."""
 	name = host.lower().strip("[]")
 	if name == "localhost" or name.endswith((".localhost", ".local")):
 		return True
@@ -124,10 +133,12 @@ def is_local_host(host: str) -> bool:
 
 
 def check_page_address(url: str, allow_local: bool) -> str | None:
-	"""Check an address the browser is about to open (a redirect step or a script navigation).
+	"""Check an address the browser is about to open (a redirect step
+	or a script navigation).
 
-	Same rules as `clean_url`, and no jump into the user's own network unless the scan started there.
-	Returns why the address is refused, or None if it is fine.
+	Same rules as `clean_url`, and no jump into the user's own network
+	unless the scan started there. Returns why the address is refused,
+	or None if it is fine.
 	"""
 	parts = urlsplit(url)
 	if parts.scheme not in ("http", "https"):

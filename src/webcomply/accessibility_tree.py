@@ -35,8 +35,9 @@ class ConsentBlock(NamedTuple):
 
 
 async def read_tree(cdp: CDPSession) -> dict[str, TreeNode]:
-	"""Chromium's accessibility tree of the main page, by node ID. Built by the browser, it also holds what sits in
-	closed shadow roots, which the page's own JavaScript can't open."""
+	"""Chromium's accessibility tree of the main page, by node ID.
+	Built by the browser, it also holds what sits in closed shadow
+	roots, which the page's own JavaScript can't open."""
 	answer = await cdp.send("Accessibility.getFullAXTree")
 	nodes = {}
 	for raw in answer["nodes"]:
@@ -52,7 +53,8 @@ async def read_tree(cdp: CDPSession) -> dict[str, TreeNode]:
 
 
 async def read_box(cdp: CDPSession, backend_id: int | None) -> BoundingBox | None:
-	"""A DOM node's border box on the screen; None when it has no box (not rendered, `display: contents`)."""
+	"""A DOM node's border box on the screen; None when it has no box
+	(not rendered, `display: contents`)."""
 	if backend_id is None:
 		return None
 	try:
@@ -65,9 +67,11 @@ async def read_box(cdp: CDPSession, backend_id: int | None) -> BoundingBox | Non
 
 
 async def read_element(cdp: CDPSession, backend_id: int | None, text_chars: int) -> dict[str, Any] | None:
-	"""The banner search's own reading of a DOM node (`READ_ELEMENT_JS`: box, text, why it is not on the screen),
-	also for one inside a closed shadow root, so a tree hit is judged on screen like every other hit. None when the
-	node is gone or not an element."""
+	"""The banner search's own reading of a DOM node
+	(`READ_ELEMENT_JS`: box, text, why it is not on the screen), also
+	for one inside a closed shadow root, so a tree hit is judged on
+	screen like every other hit. None when the node is gone or not an
+	element."""
 	if backend_id is None:
 		return None
 	try:
@@ -87,7 +91,8 @@ async def read_element(cdp: CDPSession, backend_id: int | None, text_chars: int)
 
 @dataclass
 class TreeSearch:
-	"""Looks for a consent block in one read of the tree, with the deep search's limits."""
+	"""Looks for a consent block in one read of the tree, with the
+	deep search's limits."""
 
 	nodes: dict[str, TreeNode]
 	cdp: CDPSession
@@ -95,7 +100,8 @@ class TreeSearch:
 	max_text_chars: int
 
 	def collect_text(self, node_id: str) -> str:
-		"""The text under `node_id`, in page order; it stops once longer than `max_text_chars`."""
+		"""The text under `node_id`, in page order; it stops once
+		longer than `max_text_chars`."""
 		parts = []
 		length = 0
 		stack = [node_id]
@@ -110,7 +116,8 @@ class TreeSearch:
 		return " ".join(parts)
 
 	async def list_buttons(self, node_id: str) -> list[BannerButton]:
-		"""The named buttons and links under `node_id` that have a box."""
+		"""The named buttons and links under `node_id` that have a
+		box."""
 		buttons = []
 		stack = [node_id]
 		while stack:
@@ -124,8 +131,10 @@ class TreeSearch:
 		return buttons
 
 	async def climb(self, answer_id: str) -> ConsentBlock | None:
-		"""From a consent-answer button up to the nearest parent element whose text has a cookie or consent word;
-		that parent is the banner if it is on the screen and not too big. Too much text on the way up ends the climb."""
+		"""From a consent-answer button up to the nearest parent
+		element whose text has a cookie or consent word; that parent
+		is the banner if it is on the screen and not too big. Too much
+		text on the way up ends the climb."""
 		parent_id = self.nodes[answer_id].parent
 		while parent_id is not None and parent_id in self.nodes:
 			parent = self.nodes[parent_id]
@@ -145,9 +154,10 @@ class TreeSearch:
 
 
 async def find_consent_block(page: Page, cdp: CDPSession, max_share: float, max_text_chars: int) -> ConsentBlock | None:
-	"""The first banner in Chromium's accessibility tree of the main page: the nearest block around a button with a
-	consent answer whose text has a cookie or consent word, on the screen, within `max_share` of the viewport and
-	`max_text_chars`."""
+	"""The first banner in Chromium's accessibility tree of the main
+	page: the nearest block around a button with a consent answer
+	whose text has a cookie or consent word, on the screen, within
+	`max_share` of the viewport and `max_text_chars`."""
 	viewport = page.viewport_size
 	if viewport is None:
 		return None

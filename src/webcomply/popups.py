@@ -43,10 +43,13 @@ BLOCK_POPUPS_JS = """(() => {
 
 
 class PopupBlocker:
-	"""Keeps a site in its one window: blocks popup windows and records every attempt (address, time).
+	"""Keeps a site in its one window: blocks popup windows and
+	records every attempt (address, time).
 
-	A popup opened by the page itself is stopped before it loads anything. A window that opens anyway (after a
-	real click, or by a trick the script misses) is closed at once; its first request may already have gone out.
+	A popup opened by the page itself is stopped before it loads
+	anything. A window that opens anyway (after a real click, or by a
+	trick the script misses) is closed at once; its first request may
+	already have gone out.
 	"""
 
 	def __init__(self) -> None:
@@ -54,7 +57,8 @@ class PopupBlocker:
 		self.pending: set[asyncio.Task] = set()  # keeps the closing tasks alive until they finish
 
 	async def attach(self, context: BrowserContext, page: Page) -> None:
-		"""Block popups in every frame of `context`; call after `page` exists, so it isn't taken for a popup."""
+		"""Block popups in every frame of `context`; call after `page`
+		exists, so it isn't taken for a popup."""
 		await context.add_init_script(BLOCK_POPUPS_JS)
 		page.on("console", self.on_console)
 		context.on("page", self.on_page)

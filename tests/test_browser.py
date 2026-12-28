@@ -101,7 +101,8 @@ async def test_closed_browser_gives_clear_error(browser: Browser, site_url: str)
 
 
 def list_page_processes() -> dict[str, str]:
-	"""Chromium page (renderer) processes from Playwright's browsers: process id -> command line."""
+	"""Chromium page (renderer) processes from Playwright's browsers:
+	process id -> command line."""
 	output = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True, check=True).stdout
 	processes = {}
 	for line in output.splitlines():

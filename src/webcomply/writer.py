@@ -24,7 +24,8 @@ UNSAFE_NAME_CHARS = re.compile(r"[^A-Za-z0-9._-]")
 
 
 class PageFiles(NamedTuple):
-	"""Where one look at the page is written in the scan folder, so no look overwrites another."""
+	"""Where one look at the page is written in the scan folder, so no
+	look overwrites another."""
 
 	html: str  # `.txt`: a double-click opens the page code as text instead of running the site's scripts again
 	screenshot: str
@@ -44,7 +45,8 @@ ACCESSIBILITY_FILE = "accessibility/{number:02d}_{place}.yaml"
 
 
 def write_page_files(first_look: FirstLook, scan_dir: Path, files: PageFiles = FIRST_LOOK_FILES) -> None:
-	"""Write a look's page code and screenshot into the scan folder under `files` and note their paths."""
+	"""Write a look's page code and screenshot into the scan folder
+	under `files` and note their paths."""
 	if first_look.html is not None:
 		(scan_dir / files.html).write_text(first_look.html, encoding="utf-8")
 		first_look.html_file = files.html
@@ -52,7 +54,8 @@ def write_page_files(first_look: FirstLook, scan_dir: Path, files: PageFiles = F
 
 
 def write_text_file(text: str, scan_dir: Path, relative: str) -> str:
-	"""Write a text file into the scan folder, creating its folder; returns its path inside the scan folder."""
+	"""Write a text file into the scan folder, creating its folder;
+	returns its path inside the scan folder."""
 	path = scan_dir / relative
 	path.parent.mkdir(exist_ok=True)
 	path.write_text(text, encoding="utf-8")
@@ -60,7 +63,8 @@ def write_text_file(text: str, scan_dir: Path, relative: str) -> str:
 
 
 def write_screenshot(screenshot: bytes | None, scan_dir: Path, relative: str) -> str | None:
-	"""Write a PNG into the scan folder; returns its path inside the folder, or None when there is no screenshot."""
+	"""Write a PNG into the scan folder; returns its path inside the
+	folder, or None when there is no screenshot."""
 	if screenshot is None:
 		return None
 	path = scan_dir / relative
@@ -70,8 +74,10 @@ def write_screenshot(screenshot: bytes | None, scan_dir: Path, relative: str) ->
 
 
 async def save_downloads(recorder: NetworkRecorder, scan_dir: Path, prefix: str = "") -> None:
-	"""Save every kept download into `downloads/` with its size and SHA-256. Call before the session closes.
-	`prefix` keeps the files of a later load of the same site apart (`PageFiles.har_prefix`)."""
+	"""Save every kept download into `downloads/` with its size and
+	SHA-256. Call before the session closes. `prefix` keeps the files
+	of a later load of the same site apart
+	(`PageFiles.har_prefix`)."""
 	for number, (download, entry) in enumerate(recorder.kept_downloads, start=1):
 		base_name = Path(entry.file_name).name or "file"  # never a path: the site chooses this name
 		name = UNSAFE_NAME_CHARS.sub("_", base_name)
@@ -99,14 +105,16 @@ def write_record(record: ScanRecord) -> Path:
 
 
 def write_result(result: ScanResult, scan_dir: Path) -> Path:
-	"""Write the verdict as `result.json`, outside the sealed evidence."""
+	"""Write the verdict as `result.json`, outside the sealed
+	evidence."""
 	path = scan_dir / RESULT_FILE
 	path.write_text(result.model_dump_json(indent=2), encoding="utf-8")
 	return path
 
 
 def write_pending_file(urls: list[str], scans_dir: Path) -> Path:
-	"""Write the deferred captcha sites, one URL per line, as a list that `webcomply batch` reads again."""
+	"""Write the deferred captcha sites, one URL per line, as a list
+	that `webcomply batch` reads again."""
 	started_at = datetime.now(UTC)
 	path = scans_dir / PENDING_CAPTCHA_FILE.format(time=f"{started_at:%Y%m%dT%H%M%SZ}")
 	header = f"# Captcha sites deferred on {started_at:%Y-%m-%d %H:%M} UTC. Scan them again: webcomply batch {path}\n"
@@ -117,7 +125,8 @@ def write_pending_file(urls: list[str], scans_dir: Path) -> Path:
 
 
 def delete_scan_folder(scan_dir: Path, scans_dir: Path) -> None:
-	"""Delete one scan's folder (the person aborted the site). Only a folder directly inside `scans_dir` is touched."""
+	"""Delete one scan's folder (the person aborted the site). Only a
+	folder directly inside `scans_dir` is touched."""
 	if scan_dir.resolve().parent != scans_dir.resolve():
 		raise ValueError(f"not a scan folder of this run: {scan_dir}")
 	shutil.rmtree(scan_dir)

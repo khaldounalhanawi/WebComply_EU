@@ -31,7 +31,8 @@ def make_first_look(**fields: object) -> FirstLook:
 
 
 def answer_with(label: str, received: list[list[ModelMessage]] | None = None) -> FunctionModel:
-	"""A stand-in model that answers with `label`; the messages it gets are added to `received`."""
+	"""A stand-in model that answers with `label`; the messages it
+	gets are added to `received`."""
 
 	def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
 		if received is not None:

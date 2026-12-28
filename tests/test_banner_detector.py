@@ -477,7 +477,8 @@ async def test_frame_rule_finds_a_banner_inside_an_iframe(page: Page) -> None:
 
 
 def closed_root(inner_html: str, host_style: str = "position: fixed; z-index: 2147483647") -> str:
-	"""A page whose banner is drawn in a closed shadow root, like Transcend's: the page's own scripts can't see it."""
+	"""A page whose banner is drawn in a closed shadow root, like
+	Transcend's: the page's own scripts can't see it."""
 	return (
 		f'<main><h1>Shop</h1><p>Unsere Produkte.</p></main><div id="host" style="{host_style}"></div>'
 		'<script>document.getElementById("host").attachShadow({ mode: "closed" }).innerHTML = `'

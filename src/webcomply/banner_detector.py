@@ -23,7 +23,8 @@ log = logging.getLogger(__name__)
 
 
 class CmpSelector(NamedTuple):
-	"""A known consent tool's banner element. Playwright's CSS also looks inside open shadow roots."""
+	"""A known consent tool's banner element. Playwright's CSS also
+	looks inside open shadow roots."""
 
 	cmp: str
 	selector: str
@@ -64,7 +65,8 @@ DEEP_MAX_TEXT_CHARS = 3000  # and has at most this much text
 
 
 def build_hit(found: dict[str, Any], **fields: Any) -> BannerHit:
-	"""A `BannerHit` from what a script read about the element, plus the fields only Python knows."""
+	"""A `BannerHit` from what a script read about the element, plus
+	the fields only Python knows."""
 	box = BoundingBox(**found["box"])
 	fields.setdefault("found_by", "detector")
 	return BannerHit(
@@ -77,8 +79,9 @@ def build_hit(found: dict[str, Any], **fields: Any) -> BannerHit:
 
 
 async def find_by_selectors(page: Page, want_hidden: bool = False) -> BannerHit | None:
-	"""The first known consent tool's banner that is on the screen, searched in the page (and its shadow roots).
-	`want_hidden` (N2): the first one that is in the page code but not on the screen."""
+	"""The first known consent tool's banner that is on the screen,
+	searched in the page (and its shadow roots). `want_hidden` (N2):
+	the first one that is in the page code but not on the screen."""
 	for entry in CMP_SELECTORS:
 		locator = page.locator(entry.selector).first
 		if await locator.count() == 0:
@@ -90,7 +93,8 @@ async def find_by_selectors(page: Page, want_hidden: bool = False) -> BannerHit 
 
 
 async def search_frame(frame: Frame, whole_document: bool, want_hidden: bool = False) -> dict[str, Any] | None:
-	"""Run the keyword search in one frame; None when it finds nothing."""
+	"""Run the keyword search in one frame; None when it finds
+	nothing."""
 	args = {
 		"topic": TOPIC_WORDS,
 		"answer": ANSWER_WORDS,
@@ -102,14 +106,16 @@ async def search_frame(frame: Frame, whole_document: bool, want_hidden: bool = F
 
 
 async def read_iframe_box(frame: Frame) -> dict[str, float] | None:
-	"""The box of the iframe element that holds `frame`, when that iframe is on the screen; else None."""
+	"""The box of the iframe element that holds `frame`, when that
+	iframe is on the screen; else None."""
 	frame_element = await frame.frame_element()
 	frame_box = await frame_element.evaluate(READ_ELEMENT_JS, 0)
 	return frame_box["box"] if frame_box["hidden"] is None else None
 
 
 async def find_in_iframe(frame: Frame) -> BannerHit | None:
-	"""Keyword hit inside one iframe, when the iframe itself is on the screen; its box stands for the banner's."""
+	"""Keyword hit inside one iframe, when the iframe itself is on the
+	screen; its box stands for the banner's."""
 	found = await search_frame(frame, whole_document=True)
 	if found is None:
 		return None
@@ -120,8 +126,8 @@ async def find_in_iframe(frame: Frame) -> BannerHit | None:
 
 
 async def search_iframes(page: Page, look: Callable[[Frame], Awaitable[BannerHit | None]]) -> BannerHit | None:
-	"""Run `look` in each iframe until one finds a banner. A frame that can't be read (gone, or navigating) is
-	passed over."""
+	"""Run `look` in each iframe until one finds a banner. A frame
+	that can't be read (gone, or navigating) is passed over."""
 	for frame in page.frames:
 		if frame == page.main_frame or frame.is_detached():
 			continue
@@ -136,7 +142,8 @@ async def search_iframes(page: Page, look: Callable[[Frame], Awaitable[BannerHit
 
 
 async def find_by_keywords(page: Page) -> BannerHit | None:
-	"""A banner by its words: first in the page itself, then in each iframe."""
+	"""A banner by its words: first in the page itself, then in each
+	iframe."""
 	found = await search_frame(page.main_frame, whole_document=False)
 	if found is not None:
 		return build_hit(found, method="keywords")
@@ -144,7 +151,8 @@ async def find_by_keywords(page: Page) -> BannerHit | None:
 
 
 async def find_rule_in_iframe(frame: Frame, rules: list[dict[str, Any]]) -> BannerHit | None:
-	"""An autoconsent frame rule's banner inside one iframe, when the iframe is on the screen; its box is recorded."""
+	"""An autoconsent frame rule's banner inside one iframe, when the
+	iframe is on the screen; its box is recorded."""
 	found = await frame.evaluate(CMP_RULES_JS, {"rules": rules, "textChars": TEXT_CHARS})
 	if found is None:
 		return None
@@ -162,8 +170,9 @@ async def find_rule_in_iframe(frame: Frame, rules: list[dict[str, Any]]) -> Bann
 
 
 async def find_by_cmp_rules(page: Page, cmp_rules: CmpRules) -> BannerHit | None:
-	"""Node 6 step 1: the first autoconsent rule whose banner is on the screen, in the page, then in each iframe
-	(only the rules meant for iframes)."""
+	"""Node 6 step 1: the first autoconsent rule whose banner is on
+	the screen, in the page, then in each iframe (only the rules meant
+	for iframes)."""
 	args = {"rules": cmp_rules.page_rules, "textChars": TEXT_CHARS}
 	found = await page.main_frame.evaluate(CMP_RULES_JS, args)
 	if found is not None:
@@ -173,8 +182,8 @@ async def find_by_cmp_rules(page: Page, cmp_rules: CmpRules) -> BannerHit | None
 
 
 async def find_by_deep_search(page: Page) -> BannerHit | None:
-	"""Node 6 step 2: a banner in the page flow (see `DEEP_SEARCH_JS` in `banner_scripts.py`), in the page and its
-	open shadow roots."""
+	"""Node 6 step 2: a banner in the page flow (see `DEEP_SEARCH_JS`
+	in `banner_scripts.py`), in the page and its open shadow roots."""
 	args = {
 		"topic": TOPIC_WORDS,
 		"answer": ANSWER_WORDS,
@@ -189,8 +198,10 @@ async def find_by_deep_search(page: Page) -> BannerHit | None:
 
 
 async def find_in_accessibility_tree(page: Page, tree: CDPSession) -> BannerHit | None:
-	"""Node 6 step 3: cookie words with a consent button in Chromium's own accessibility tree of the page, which also
-	holds banners in closed shadow roots (Transcend) that the page's JavaScript can't see."""
+	"""Node 6 step 3: cookie words with a consent button in Chromium's
+	own accessibility tree of the page, which also holds banners in
+	closed shadow roots (Transcend) that the page's JavaScript can't
+	see."""
 	block = await find_consent_block(page, tree, DEEP_MAX_SHARE, DEEP_MAX_TEXT_CHARS)
 	if block is None:
 		return None
@@ -207,10 +218,12 @@ async def find_in_accessibility_tree(page: Page, tree: CDPSession) -> BannerHit 
 async def find_banner(
 	page: Page, deep: bool = False, cmp_rules: CmpRules | None = None, tree: CDPSession | None = None
 ) -> BannerHit | None:
-	"""One check: known consent tools first, then cookie words with a consent button on a floating element; `deep`
-	adds the heavier steps of node 6 (autoconsent rules, the deep search, then the accessibility tree through `tree`).
-	A check that fails while the page is still open (it was navigating) counts as nothing found; a closed page
-	raises."""
+	"""One check: known consent tools first, then cookie words with a
+	consent button on a floating element; `deep` adds the heavier
+	steps of node 6 (autoconsent rules, the deep search, then the
+	accessibility tree through `tree`). A check that fails while the
+	page is still open (it was navigating) counts as nothing found; a
+	closed page raises."""
 	try:
 		hit = await find_by_selectors(page)
 		if hit is None:
@@ -236,9 +249,11 @@ async def check_for_banner(
 	cmp_rules: CmpRules | None = None,
 	tree: CDPSession | None = None,
 ) -> None:
-	"""Repeat the quick check every 0.5 s until a banner is on the screen or `long_wait_s` has passed; the heavy
-	steps (node 6) join the first check and the first check of the long phase, nothing more. Notes the hit, when its
-	check began and the phase (quick or long) in `search`."""
+	"""Repeat the quick check every 0.5 s until a banner is on the
+	screen or `long_wait_s` has passed; the heavy steps (node 6) join
+	the first check and the first check of the long phase, nothing
+	more. Notes the hit, when its check began and the phase (quick or
+	long) in `search`."""
 	start = time.monotonic()
 	heavy_runs = 0
 	while True:
@@ -259,8 +274,10 @@ async def check_for_banner(
 
 
 async def find_hidden_banner(page: Page) -> BannerHit | None:
-	"""N2: a banner in the page code that is not on the screen: a known tool's element, or a floating element with
-	cookie words and a consent button, in the page and its open shadow roots (not in iframes)."""
+	"""N2: a banner in the page code that is not on the screen: a
+	known tool's element, or a floating element with cookie words and
+	a consent button, in the page and its open shadow roots (not in
+	iframes)."""
 	hit = await find_by_selectors(page, want_hidden=True)
 	if hit is not None:
 		return hit
@@ -271,8 +288,10 @@ async def find_hidden_banner(page: Page) -> BannerHit | None:
 
 
 async def save_accessibility(page: Page, scan_dir: Path) -> list[AccessibilityFile]:
-	"""The accessibility tree of the page and of each iframe (a page's tree does not go into its iframes), written
-	as `accessibility/NN_page.yaml` / `NN_frame.yaml`. A frame that is gone, empty or too slow is passed over."""
+	"""The accessibility tree of the page and of each iframe (a page's
+	tree does not go into its iframes), written as
+	`accessibility/NN_page.yaml` / `NN_frame.yaml`. A frame that is
+	gone, empty or too slow is passed over."""
 	files = []
 	for number, frame in enumerate(page.frames, start=1):
 		if frame.is_detached():
@@ -292,8 +311,9 @@ async def save_accessibility(page: Page, scan_dir: Path) -> list[AccessibilityFi
 
 
 async def record_banner_page(page: Page, search: BannerSearch, scan_dir: Path, timeout_s: float) -> None:
-	"""After the wait: the screen when a banner was found, else a banner hidden in the page code (N2); then the
-	accessibility tree of every frame, which the vision check reads (node 7)."""
+	"""After the wait: the screen when a banner was found, else a
+	banner hidden in the page code (N2); then the accessibility tree
+	of every frame, which the vision check reads (node 7)."""
 	if search.hit is not None:
 		screenshot = await take_screenshot(page, timeout_s)
 		search.screenshot_file = write_screenshot(screenshot, scan_dir, BANNER_SCREENSHOT)
@@ -305,9 +325,12 @@ async def record_banner_page(page: Page, search: BannerSearch, scan_dir: Path, t
 async def search_for_banner(
 	page: Page, scan_dir: Path, settings: WebComplySettings, cmp_rules: CmpRules | None = None
 ) -> BannerSearch:
-	"""Nodes 5–6: look for a consent banner on the screen for up to `banner_long_wait_s` (autoconsent rules only if
-	`cmp_rules` is given). Found: the screen is kept as `screenshots/04_banner.png`; not found: a hidden one is
-	looked for (N2). The accessibility trees are kept either way; a Playwright error ends the search in `error`."""
+	"""Nodes 5–6: look for a consent banner on the screen for up to
+	`banner_long_wait_s` (autoconsent rules only if `cmp_rules` is
+	given). Found: the screen is kept as `screenshots/04_banner.png`;
+	not found: a hidden one is looked for (N2). The accessibility
+	trees are kept either way; a Playwright error ends the search in
+	`error`."""
 	search = BannerSearch(started_at=datetime.now(UTC), cmp_rules=cmp_rules.label if cmp_rules else None)
 	try:
 		tree = await page.context.new_cdp_session(page)

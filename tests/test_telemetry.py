@@ -16,7 +16,8 @@ FAKE_PNG = b"\x89PNG\r\n\x1a\n" + b"screenshot-bytes" * 20
 
 @pytest.fixture
 def otel_env(monkeypatch: pytest.MonkeyPatch) -> Generator[pytest.MonkeyPatch]:
-	"""No OpenTelemetry variables set, and agents left uninstrumented afterwards."""
+	"""No OpenTelemetry variables set, and agents left uninstrumented
+	afterwards."""
 	for name in ("OTEL_SDK_DISABLED", "OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"):
 		monkeypatch.delenv(name, raising=False)
 	yield monkeypatch

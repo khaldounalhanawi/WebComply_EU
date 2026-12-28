@@ -19,10 +19,13 @@ DOCUMENT_STAGES = [
 
 
 class NavigationGuard:
-	"""Checks every page address the browser is about to open and blocks the unsafe ones.
+	"""Checks every page address the browser is about to open and
+	blocks the unsafe ones.
 
-	Uses Chromium's own interception (CDP `Fetch`), so pages still load through the browser's normal network stack.
-	Playwright's `page.route` is not enough: it never sees the steps of a server redirect.
+	Uses Chromium's own interception (CDP `Fetch`), so pages still
+	load through the browser's normal network stack. Playwright's
+	`page.route` is not enough: it never sees the steps of a server
+	redirect.
 	"""
 
 	def __init__(self, start_url: str) -> None:
@@ -45,7 +48,8 @@ class NavigationGuard:
 		task.add_done_callback(self.pending.discard)
 
 	async def decide(self, event: dict[str, Any]) -> None:
-		"""Let the request go on, or stop it if the address it is about to open is refused."""
+		"""Let the request go on, or stop it if the address it is
+		about to open is refused."""
 		target = find_next_address(event)
 		reason = None if target is None else check_page_address(target, self.allow_local)
 		if reason is not None and self.blocked_reason is None:
@@ -65,7 +69,8 @@ class NavigationGuard:
 
 
 def find_next_address(event: dict[str, Any]) -> str | None:
-	"""The address the browser will open next: the request URL, or for a redirect response its target."""
+	"""The address the browser will open next: the request URL, or for
+	a redirect response its target."""
 	request_url = event["request"]["url"]
 	if "responseStatusCode" not in event and "responseErrorReason" not in event:
 		return request_url  # request stage: about to be sent

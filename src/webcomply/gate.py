@@ -15,7 +15,8 @@ NORMAL_THIRD_PARTY_SITES = 3  # challenge and error pages rarely contact more th
 
 
 class Signature(NamedTuple):
-	"""A sign of a bot-protection page (V2), searched in the lowercased page code or request and frame addresses."""
+	"""A sign of a bot-protection page (V2), searched in the
+	lowercased page code or request and frame addresses."""
 
 	vendor: str | None  # None: a general sign that fits any site, not one vendor's
 	status: Literal["captcha", "blocked"]
@@ -84,7 +85,8 @@ ERROR_PHRASES = [
 
 
 def find_signature(first_look: FirstLook, short_page: bool) -> Signature | None:
-	"""V2: the first bot-protection sign in the page code, or in a request or frame address."""
+	"""V2: the first bot-protection sign in the page code, or in a
+	request or frame address."""
 	html = (first_look.html or "").lower()
 	urls = [entry.url.lower() for entry in first_look.requests]
 	urls += [frame.url.lower() for frame in first_look.frames]  # frame addresses keep their `#...` part
@@ -108,8 +110,10 @@ def find_phrase(text: str, phrases: list[str]) -> str | None:
 
 
 def check_validity(first_look: FirstLook) -> GateResult:
-	"""Node 2, plain checks V1–V4: did the first look see the real site? Captcha signs are checked before block
-	signs, because a challenge page often comes with HTTP 403 or 503 and can still be solved."""
+	"""Node 2, plain checks V1–V4: did the first look see the real
+	site? Captcha signs are checked before block signs, because a
+	challenge page often comes with HTTP 403 or 503 and can still be
+	solved."""
 	if not first_look.loaded:
 		return GateResult(status="blocked", reason=f"page not loaded: {first_look.error}")
 	text = first_look.text or ""
@@ -136,7 +140,8 @@ def check_validity(first_look: FirstLook) -> GateResult:
 
 
 def looks_real(first_look: FirstLook, min_chars: int) -> bool:
-	"""True when the page has more than `min_chars` of text, normal third-party traffic and no large overlay."""
+	"""True when the page has more than `min_chars` of text, normal
+	third-party traffic and no large overlay."""
 	text = first_look.text or ""
 	long_text = len(text.strip()) > min_chars
 	normal_traffic = len(first_look.third_party_domains) >= NORMAL_THIRD_PARTY_SITES
@@ -144,7 +149,8 @@ def looks_real(first_look: FirstLook, min_chars: int) -> bool:
 
 
 def apply_llm_answer(gate: GateResult, llm_call: LlmCallRecord, first_look: FirstLook) -> GateResult:
-	"""Turn V5's label into the gate's answer. `gate` is the valid result of V1–V4."""
+	"""Turn V5's label into the gate's answer. `gate` is the valid
+	result of V1–V4."""
 	if llm_call.label is None:
 		reason = f"{gate.reason}; V5 not available: {llm_call.error}"
 		return gate.model_copy(update={"llm": llm_call, "gate_unsure": True, "reason": reason})
@@ -164,7 +170,8 @@ def apply_llm_answer(gate: GateResult, llm_call: LlmCallRecord, first_look: Firs
 
 
 async def run_gate(first_look: FirstLook, agent: GateAgent | None) -> GateResult:
-	"""Node 2: plain checks V1–V4, then the text LLM (V5) on pages they left valid. `agent` None: AI is off."""
+	"""Node 2: plain checks V1–V4, then the text LLM (V5) on pages
+	they left valid. `agent` None: AI is off."""
 	gate = check_validity(first_look)
 	if gate.status == "valid":
 		gate = await check_with_llm(gate, first_look, agent)
@@ -173,7 +180,8 @@ async def run_gate(first_look: FirstLook, agent: GateAgent | None) -> GateResult
 
 
 async def check_with_llm(gate: GateResult, first_look: FirstLook, agent: GateAgent | None) -> GateResult:
-	"""V5 on a page V1–V4 left valid: off, skipped on a page that looks real, or the LLM's answer applied."""
+	"""V5 on a page V1–V4 left valid: off, skipped on a page that
+	looks real, or the LLM's answer applied."""
 	if agent is None:
 		reason = f"{gate.reason}; V5 off: the LLM check did not run"
 		return gate.model_copy(update={"gate_unsure": True, "reason": reason})

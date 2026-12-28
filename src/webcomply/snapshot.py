@@ -59,7 +59,8 @@ OVERLAY_SHARE = 0.3  # an overlay counts as large from 30% of the viewport (user
 
 
 async def read_frame_text(frame: Frame) -> str | None:
-	"""Visible text of one frame; None if it can't be read (detached, or navigating right now)."""
+	"""Visible text of one frame; None if it can't be read (detached,
+	or navigating right now)."""
 	try:
 		return await frame.evaluate(VISIBLE_TEXT_JS)
 	except PlaywrightError as error:
@@ -68,7 +69,8 @@ async def read_frame_text(frame: Frame) -> str | None:
 
 
 async def read_frames(page: Page) -> list[FrameEntry]:
-	"""Every iframe on the page (nested ones too), with its address and text."""
+	"""Every iframe on the page (nested ones too), with its address
+	and text."""
 	frames = []
 	for frame in page.frames:
 		if frame == page.main_frame or frame.is_detached():
@@ -79,7 +81,8 @@ async def read_frames(page: Page) -> list[FrameEntry]:
 
 
 async def take_screenshot(page: Page, timeout_s: float) -> bytes | None:
-	"""PNG of the viewport only: a full-page shot resizes the page and can load more content (C4 window)."""
+	"""PNG of the viewport only: a full-page shot resizes the page and
+	can load more content (C4 window)."""
 	try:
 		return await page.screenshot(timeout=timeout_s * 1000)
 	except PlaywrightTimeoutError:
@@ -88,7 +91,8 @@ async def take_screenshot(page: Page, timeout_s: float) -> bytes | None:
 
 
 def list_cookies(cookies: list[Cookie], site: str) -> list[CookieEntry]:
-	"""The browser's cookies as entries; a cookie is third party when its domain is not on `site`."""
+	"""The browser's cookies as entries; a cookie is third party when
+	its domain is not on `site`."""
 	entries = []
 	for cookie in cookies:
 		host = cookie.get("domain", "").lstrip(".")
@@ -111,7 +115,8 @@ def list_cookies(cookies: list[Cookie], site: str) -> list[CookieEntry]:
 
 
 def mark_requests(requests: list[RequestEntry], site: str) -> list[RequestEntry]:
-	"""Copies of the requests so far, each marked first or third party against `site`."""
+	"""Copies of the requests so far, each marked first or third party
+	against `site`."""
 	marked = []
 	for entry in requests:
 		copy = entry.model_copy(update={"third_party": entry.domain != site})
@@ -120,8 +125,9 @@ def mark_requests(requests: list[RequestEntry], site: str) -> list[RequestEntry]
 
 
 async def collect_network(session: BrowserSession, first_look: FirstLook, site: str) -> None:
-	"""Fill in cookies and requests (read at the same moment, marked first or third party against `site`), plus
-	download and popup attempts."""
+	"""Fill in cookies and requests (read at the same moment, marked
+	first or third party against `site`), plus download and popup
+	attempts."""
 	cookies = await session.context.cookies()
 	first_look.t_snapshot = datetime.now(UTC)
 	first_look.requests = mark_requests(session.recorder.look_requests, site)
@@ -131,8 +137,10 @@ async def collect_network(session: BrowserSession, first_look: FirstLook, site: 
 
 
 async def take_snapshot(session: BrowserSession, first_look: FirstLook, settings: WebComplySettings) -> None:
-	"""Fill the light snapshot the gate needs into `first_look`: the network part always, text, frames, HTML and
-	screenshot only for a loaded page. First party is the final site, or the typed one for a failed page."""
+	"""Fill the light snapshot the gate needs into `first_look`: the
+	network part always, text, frames, HTML and screenshot only for a
+	loaded page. First party is the final site, or the typed one for a
+	failed page."""
 	page = session.page
 	start_url = first_look.redirect_chain[0] if first_look.redirect_chain else page.url
 	site = find_site_domain(first_look.final_url or start_url)
@@ -153,7 +161,8 @@ async def take_snapshot(session: BrowserSession, first_look: FirstLook, settings
 
 
 def log_snapshot(first_look: FirstLook) -> None:
-	"""One line for the user about what the first look holds; details go to the scan log."""
+	"""One line for the user about what the first look holds; details
+	go to the scan log."""
 	if first_look.t_snapshot is None:
 		return
 	log.info(

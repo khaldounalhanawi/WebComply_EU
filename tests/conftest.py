@@ -23,8 +23,9 @@ models.ALLOW_MODEL_REQUESTS = False  # tests never call a real LLM provider; Tes
 
 @pytest.fixture(autouse=True)
 def test_run_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
-	"""CLI runs in tests skip the LLM (no key here; tests of the AI path set it back on), the banner wait and LLM
-	traces (even when `.env` sets an OTLP endpoint)."""
+	"""CLI runs in tests skip the LLM (no key here; tests of the AI
+	path set it back on), the banner wait and LLM traces (even when
+	`.env` sets an OTLP endpoint)."""
 	monkeypatch.setenv("WEBCOMPLY_USE_AI", "false")
 	monkeypatch.setenv("OTEL_SDK_DISABLED", "true")
 	monkeypatch.setenv("WEBCOMPLY_BANNER_LONG_WAIT_S", "0")  # one banner look: pages without a banner don't wait 8 s
@@ -38,7 +39,8 @@ REAL_PAGE = (
 
 
 class FixtureSiteHandler(SimpleHTTPRequestHandler):
-	"""Serves tests/fixtures/site/, plus a few routes that misbehave on purpose."""
+	"""Serves tests/fixtures/site/, plus a few routes that misbehave
+	on purpose."""
 
 	seen_paths: set[str] = set()  # for `/challenge-once`, shared by all requests of the test run
 
@@ -132,7 +134,8 @@ class FixtureSiteHandler(SimpleHTTPRequestHandler):
 
 @pytest.fixture(scope="session")
 def site_url() -> Generator[str]:
-	"""Base URL of a local web server for the fixture pages, e.g. http://127.0.0.1:54321."""
+	"""Base URL of a local web server for the fixture pages, e.g.
+	http://127.0.0.1:54321."""
 	server = ThreadingHTTPServer(("127.0.0.1", 0), FixtureSiteHandler)
 	server.daemon_threads = True
 	thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -143,7 +146,8 @@ def site_url() -> Generator[str]:
 
 @pytest.fixture
 def closed_port_url() -> str:
-	"""A local address where nothing listens, so the connection is refused."""
+	"""A local address where nothing listens, so the connection is
+	refused."""
 	with socket.socket() as probe:
 		probe.bind(("127.0.0.1", 0))
 		port = probe.getsockname()[1]
@@ -171,7 +175,8 @@ async def browser(settings: WebComplySettings) -> AsyncGenerator[Browser]:
 
 @pytest.fixture
 async def mapped_browser() -> AsyncGenerator[Browser]:
-	"""Headless Chromium that resolves the made-up public domains to 127.0.0.1, to test a public site's redirects."""
+	"""Headless Chromium that resolves the made-up public domains to
+	127.0.0.1, to test a public site's redirects."""
 	rules = f"MAP {PUBLIC_HOST} 127.0.0.1, MAP {OTHER_HOST} 127.0.0.1"
 	async with async_playwright() as playwright:
 		started = await playwright.chromium.launch(headless=True, args=[f"--host-resolver-rules={rules}"])
@@ -181,6 +186,7 @@ async def mapped_browser() -> AsyncGenerator[Browser]:
 
 @pytest.fixture
 def public_site_url(site_url: str) -> str:
-	"""The local test server under a made-up public domain, e.g. http://public.test:54321."""
+	"""The local test server under a made-up public domain, e.g.
+	http://public.test:54321."""
 	port = site_url.rsplit(":", 1)[1]
 	return f"http://{PUBLIC_HOST}:{port}"

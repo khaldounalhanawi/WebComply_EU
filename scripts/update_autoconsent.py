@@ -20,7 +20,8 @@ LOCK_FILE = "lock.json"
 
 
 class UpdateError(Exception):
-	"""The update was refused or could not run; the message says why."""
+	"""The update was refused or could not run; the message says
+	why."""
 
 
 @dataclass
@@ -35,7 +36,8 @@ class Release:
 
 
 def run_git(*args: str) -> str:
-	"""Run one git command without prompts or hooks and return its output."""
+	"""Run one git command without prompts or hooks and return its
+	output."""
 	environment = os.environ | {"GIT_TERMINAL_PROMPT": "0"}
 	command = ["git", "-c", "core.hooksPath=/dev/null", "-c", "advice.detachedHead=false", *args]
 	try:
@@ -46,7 +48,8 @@ def run_git(*args: str) -> str:
 
 
 def cut_rules(folder: Path) -> tuple[bytes, int]:
-	"""Keep only the detection parts of every rule, sorted by name, so the same tag always gives the same bytes."""
+	"""Keep only the detection parts of every rule, sorted by name, so
+	the same tag always gives the same bytes."""
 	rules = []
 	for rule_folder in RULE_FOLDERS:
 		rule_files = sorted((folder / rule_folder).glob("*.json"))
@@ -60,7 +63,8 @@ def cut_rules(folder: Path) -> tuple[bytes, int]:
 
 
 def fetch_release(tag: str, repo_url: str = REPO_URL) -> Release:
-	"""Clone the tag into a temporary folder, cut its rules and hash them. The folder is deleted afterwards."""
+	"""Clone the tag into a temporary folder, cut its rules and hash
+	them. The folder is deleted afterwards."""
 	with tempfile.TemporaryDirectory() as temp:
 		folder = Path(temp) / "autoconsent"
 		run_git("clone", "--quiet", "--depth", "1", "--branch", tag, repo_url, str(folder))
@@ -80,7 +84,8 @@ def fetch_release(tag: str, repo_url: str = REPO_URL) -> Release:
 
 
 def show_release(release: Release, now: datetime) -> None:
-	"""Print what a maintainer needs to decide, and the lock values to copy if they approve."""
+	"""Print what a maintainer needs to decide, and the lock values to
+	copy if they approve."""
 	age_days = (now - release.committed_at).days
 	print(f"autoconsent {release.tag}")
 	print(f"  committed: {release.committed_at.isoformat()} ({age_days} days ago)")
@@ -95,7 +100,8 @@ def show_release(release: Release, now: datetime) -> None:
 
 
 def find_mismatches(release: Release, lock: dict[str, str]) -> list[str]:
-	"""Where a fetched release differs from the approved lock values (commit, SHA-256); empty if it matches."""
+	"""Where a fetched release differs from the approved lock values
+	(commit, SHA-256); empty if it matches."""
 	mismatches = []
 	if release.commit != lock["commit"]:
 		mismatches.append(f"commit is {release.commit}, approved {lock['commit']}")
@@ -105,7 +111,8 @@ def find_mismatches(release: Release, lock: dict[str, str]) -> list[str]:
 
 
 def install_release(target_dir: Path, repo_url: str = REPO_URL) -> Release:
-	"""Fetch the version named in the lock file and write it, only if the commit and hash match the approved ones."""
+	"""Fetch the version named in the lock file and write it, only if
+	the commit and hash match the approved ones."""
 	lock = json.loads((target_dir / LOCK_FILE).read_text(encoding="utf-8"))
 	release = fetch_release(lock["version"], repo_url)
 	mismatches = find_mismatches(release, lock)
@@ -123,6 +130,7 @@ def main(argv: list[str] | None = None) -> int:
 	)
 	parser.add_argument("--check", metavar="TAG", help="show a release's commit, rule count and hash; change nothing")
 	args = parser.parse_args(argv)
+
 	try:
 		if args.check:
 			release = fetch_release(args.check)

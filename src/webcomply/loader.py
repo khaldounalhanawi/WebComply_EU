@@ -48,7 +48,8 @@ LoadState = Literal["load", "networkidle"]
 
 
 def describe_navigation_error(error: PlaywrightError, timeout_s: float) -> str:
-	"""Turn a Playwright navigation error into a short reason for the record."""
+	"""Turn a Playwright navigation error into a short reason for the
+	record."""
 	if isinstance(error, PlaywrightTimeoutError):
 		return f"page did not respond within {timeout_s:g} s"
 	message = error.message
@@ -66,7 +67,8 @@ def describe_navigation_error(error: PlaywrightError, timeout_s: float) -> str:
 
 
 async def wait_for_state(page: Page, state: LoadState, timeout_s: float) -> bool:
-	"""Wait for a load state; False if it did not come in time. 0 means don't wait (Playwright reads 0 as forever)."""
+	"""Wait for a load state; False if it did not come in time. 0
+	means don't wait (Playwright reads 0 as forever)."""
 	if timeout_s <= 0:
 		return False
 	try:
@@ -77,8 +79,9 @@ async def wait_for_state(page: Page, state: LoadState, timeout_s: float) -> bool
 
 
 def list_redirect_chain(session: BrowserSession) -> list[str]:
-	"""Every address the main page was sent to in the current look, ending with the address the guard refused, if
-	any. Also filled when loading failed."""
+	"""Every address the main page was sent to in the current look,
+	ending with the address the guard refused, if any. Also filled
+	when loading failed."""
 	chain = list(session.recorder.look_route)
 	blocked_url = session.guard.blocked_url
 	if blocked_url is not None and (not chain or chain[-1] != blocked_url):
@@ -87,7 +90,8 @@ def list_redirect_chain(session: BrowserSession) -> list[str]:
 
 
 async def settle_page(page: Page, url: str, settings: WebComplySettings, first_look: FirstLook) -> Response | None:
-	"""Open `url` and wait: the document, then the load event, then a quiet network (at most `traffic_wait_s`)."""
+	"""Open `url` and wait: the document, then the load event, then a
+	quiet network (at most `traffic_wait_s`)."""
 	deadline = time.monotonic() + settings.timeout_s
 	response = await page.goto(url, wait_until="domcontentloaded", timeout=settings.timeout_s * 1000)
 	if response is None:
@@ -100,7 +104,8 @@ async def settle_page(page: Page, url: str, settings: WebComplySettings, first_l
 
 
 async def visit(session: BrowserSession, url: str, settings: WebComplySettings, attempt: int) -> FirstLook:
-	"""Go to `url` and note how it went. A failure is recorded in `error`, with the route up to it."""
+	"""Go to `url` and note how it went. A failure is recorded in
+	`error`, with the route up to it."""
 	first_look = FirstLook(attempts=attempt)
 	response = None
 	try:
@@ -110,6 +115,7 @@ async def visit(session: BrowserSession, url: str, settings: WebComplySettings, 
 	except PlaywrightError as error:
 		log.debug("navigation error: %s", error.message)
 		first_look.error = describe_navigation_error(error, settings.timeout_s)
+
 	first_look.redirect_chain = list_redirect_chain(session)
 	if session.guard.blocked_reason is not None:
 		first_look.error = session.guard.blocked_reason
@@ -123,8 +129,9 @@ async def visit(session: BrowserSession, url: str, settings: WebComplySettings, 
 
 
 async def look_again(session: BrowserSession, url: str, settings: WebComplySettings) -> FirstLook:
-	"""Node 3, after a captcha: a new first look at the page as it is now, without opening it again. The recorder
-	must already have started the new look (`NetworkRecorder.start_look`)."""
+	"""Node 3, after a captcha: a new first look at the page as it is
+	now, without opening it again. The recorder must already have
+	started the new look (`NetworkRecorder.start_look`)."""
 	page = session.page
 	first_look = FirstLook(attempts=1)
 	first_look.load_event_fired = await wait_for_state(page, "load", settings.timeout_s)
@@ -143,7 +150,8 @@ async def look_again(session: BrowserSession, url: str, settings: WebComplySetti
 
 
 def log_first_look(first_look: FirstLook) -> None:
-	"""Tell the user how loading went, and warn about what later steps and the report must know."""
+	"""Tell the user how loading went, and warn about what later steps
+	and the report must know."""
 	if first_look.error is not None:
 		log.warning("page could not be opened after %d attempt(s): %s", first_look.attempts, first_look.error)
 		return
@@ -159,7 +167,8 @@ def log_first_look(first_look: FirstLook) -> None:
 
 
 def describe_redirect(first_look: FirstLook) -> str:
-	"""One line for the terminal and the report: where the site sent the visitor."""
+	"""One line for the terminal and the report: where the site sent
+	the visitor."""
 	chain = first_look.redirect_chain
 	return f"site was redirected from {chain[0]} to {chain[-1]} (another site: {first_look.redirected_to_site})"
 
@@ -167,7 +176,8 @@ def describe_redirect(first_look: FirstLook) -> str:
 async def open_attempt(
 	browser: Browser, url: str, settings: WebComplySettings, scan_dir: Path | None, attempt: int, har_prefix: str
 ) -> tuple[BrowserSession, FirstLook]:
-	"""One try in a fresh context; with `scan_dir`, its network recording goes to `network/<prefix>attempt-N.har`."""
+	"""One try in a fresh context; with `scan_dir`, its network
+	recording goes to `network/<prefix>attempt-N.har`."""
 	har_file = f"network/{har_prefix}attempt-{attempt}.har"
 	har_path = None if scan_dir is None else scan_dir / har_file
 	session = await open_session(browser, url, settings.allow_downloads, har_path)
@@ -180,8 +190,10 @@ async def open_attempt(
 async def load_site(
 	browser: Browser, url: str, settings: WebComplySettings, scan_dir: Path | None = None, har_prefix: str = ""
 ) -> tuple[BrowserSession, FirstLook]:
-	"""Open `url` in a fresh context. If it cannot be opened, try once more in a new context after a pause.
-	`har_prefix` keeps the recordings of a later load of the same site apart (node 3: `captcha-`)."""
+	"""Open `url` in a fresh context. If it cannot be opened, try once
+	more in a new context after a pause. `har_prefix` keeps the
+	recordings of a later load of the same site apart (node 3:
+	`captcha-`)."""
 	session, first_look = await open_attempt(browser, url, settings, scan_dir, 1, har_prefix)
 	blocked = session.guard.blocked_reason is not None
 	if first_look.error is None or first_look.error in NOT_RETRIED or blocked:

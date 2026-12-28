@@ -11,8 +11,9 @@ log = logging.getLogger(__name__)
 
 
 class NetworkRecorder:
-	"""Records every request of a browser context with its answer, and every file the site tries to send. Attach it
-	before the page opens, so nothing is missed."""
+	"""Records every request of a browser context with its answer, and
+	every file the site tries to send. Attach it before the page
+	opens, so nothing is missed."""
 
 	def __init__(self, allow_downloads: bool) -> None:
 		self.allow_downloads = allow_downloads
@@ -36,12 +37,14 @@ class NetworkRecorder:
 		page.on("download", self.on_download)
 
 	def start_look(self, start: tuple[int, int]) -> None:
-		"""Begin a new look at `start` (request index, route index): `look_requests` and `look_route` leave out
-		everything before it. The HAR keeps the whole session."""
+		"""Begin a new look at `start` (request index, route index):
+		`look_requests` and `look_route` leave out everything before
+		it. The HAR keeps the whole session."""
 		self.look_start = start
 
 	def mark_now(self) -> tuple[int, int]:
-		"""The current end of the recording, as a start for `start_look`."""
+		"""The current end of the recording, as a start for
+		`start_look`."""
 		return (len(self.requests), len(self.route))
 
 	@property

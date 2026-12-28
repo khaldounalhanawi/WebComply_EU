@@ -11,7 +11,8 @@ SHIPPED = Path(cmp_rules.__file__).parent / "rules" / "autoconsent"
 
 @pytest.fixture
 def package_copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-	"""A copy of the shipped rules folder that `load_cmp_rules` reads instead of the package's."""
+	"""A copy of the shipped rules folder that `load_cmp_rules` reads
+	instead of the package's."""
 	folder = tmp_path / "rules" / "autoconsent"
 	shutil.copytree(SHIPPED, folder)
 	monkeypatch.setattr(cmp_rules, "files", lambda package: tmp_path)
