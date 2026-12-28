@@ -116,9 +116,9 @@ def write_pending_file(urls: list[str], scans_dir: Path) -> Path:
 	"""Write the deferred captcha sites, one URL per line, as a list
 	that `webcomply batch` reads again."""
 	started_at = datetime.now(UTC)
+	lines = [f"{url}\n" for url in urls]
 	path = scans_dir / PENDING_CAPTCHA_FILE.format(time=f"{started_at:%Y%m%dT%H%M%SZ}")
 	header = f"# Captcha sites deferred on {started_at:%Y-%m-%d %H:%M} UTC. Scan them again: webcomply batch {path}\n"
-	lines = [f"{url}\n" for url in urls]
 	scans_dir.mkdir(parents=True, exist_ok=True)
 	path.write_text(header + "".join(lines), encoding="utf-8")
 	return path

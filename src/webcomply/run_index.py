@@ -85,9 +85,9 @@ def start_run(
 	started_at = datetime.now(UTC)
 	runs_dir = settings.scans_dir / RUNS_DIR
 	runs_dir.mkdir(parents=True, exist_ok=True)
+	attempt = 1
 	base_id = f"{started_at:%Y%m%dT%H%M%SZ}"
 	run_id = base_id
-	attempt = 1
 	while (runs_dir / f"{run_id}.json").exists():  # two runs in one second
 		attempt += 1
 		run_id = f"{base_id}-{attempt}"

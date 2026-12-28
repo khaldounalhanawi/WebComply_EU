@@ -15,13 +15,13 @@ async def test_popups_without_a_click_are_blocked_and_recorded(
 	session, first_look = await load_site(browser, f"{site_url}/popups.html", settings)
 	await take_snapshot(session, first_look, settings)
 	await session.close()
+	urls = sorted(popup.url for popup in first_look.popups)
 	targets = [
 		f"{site_url}/form-popup.html",
 		f"{site_url}/frame-popup.html",
 		f"{site_url}/link-popup.html",
 		f"{site_url}/open-popup.html",
 	]
-	urls = sorted(popup.url for popup in first_look.popups)
 	assert urls == targets
 	assert all(popup.blocked for popup in first_look.popups)
 	requested = {entry.url for entry in session.recorder.requests}

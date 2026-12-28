@@ -119,8 +119,8 @@ def list_llm_steps(record: ScanRecord) -> list[LlmStep]:
 
 def build_manifest(record: ScanRecord, settings: WebComplySettings, browser_version: str) -> ScanManifest:
 	"""The manifest of a finished scan."""
-	step = record.captcha
 	gate = record.gate
+	step = record.captcha
 	look = record.first_look
 	return ScanManifest(
 		scan_id=record.scan_id,

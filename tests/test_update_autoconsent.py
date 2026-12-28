@@ -117,8 +117,8 @@ def test_show_release_warns_about_a_young_release(tmp_path: Path, capsys: pytest
 
 
 def test_install_writes_rules_and_license_when_approved(repo_url: str, tmp_path: Path) -> None:
-	approved = fetch_release("v1.0.0", repo_url)
 	target = tmp_path / "target"
+	approved = fetch_release("v1.0.0", repo_url)
 	write_lock(target, approved.commit, approved.sha256)
 	install_release(target, repo_url)
 	assert (target / RULES_FILE).read_bytes() == approved.rules
@@ -139,8 +139,8 @@ def test_install_refuses_a_mismatch_and_writes_nothing(repo_url: str, tmp_path: 
 
 
 def test_moved_tag_is_refused(repo_url: str, tmp_path: Path) -> None:
-	approved = fetch_release("v1.0.0", repo_url)
 	upstream = tmp_path / "upstream"
+	approved = fetch_release("v1.0.0", repo_url)
 	(upstream / "rules" / "autoconsent" / "zeta.json").write_text(json.dumps(FULL_RULE | {"name": "changed"}))
 	git(upstream, "commit", "--quiet", "-am", "sneaky")
 	git(upstream, "tag", "--force", "v1.0.0")

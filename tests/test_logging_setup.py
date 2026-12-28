@@ -8,8 +8,8 @@ def test_scan_log_keeps_own_debug_but_only_library_warnings(tmp_path, monkeypatc
 	root = logging.getLogger()
 	own = logging.getLogger("webcomply")
 	monkeypatch.setattr(root, "handlers", list(root.handlers))
-	root_level = root.level
 	own_level = own.level
+	root_level = root.level
 	setup_logging()
 	token = current_scan_dir.set(tmp_path)
 	try:

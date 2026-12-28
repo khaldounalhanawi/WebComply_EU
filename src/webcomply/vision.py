@@ -66,9 +66,9 @@ async def locate_buttons(page: Page, answer: VisionAnswer, size: tuple[int, int]
 	its iframes) by role and exact name, with their real boxes. A
 	button without a name, or not found, is left out: its box stays
 	the model's."""
+	found = []
 	width, height = size
 	viewport = BoundingBox(x=0, y=0, width=width, height=height)
-	found = []
 	for role, button in list_buttons(answer):
 		if button.name is None:
 			continue
@@ -121,8 +121,8 @@ def log_vision(vision: VisionResult) -> None:
 	elif vision.unsure is not None:
 		log.warning("vision check not sure (%s): said %s; %s", vision.unsure, said, NOT_CONFIRMED)
 	elif answer.verdict == "consent_banner":
-		found = {button.role for button in vision.buttons_found}
 		parts = []
+		found = {button.role for button in vision.buttons_found}
 		for role, button in list_buttons(answer):
 			where = " (found in the page)" if role in found else ""
 			parts.append(f"{role} '{button.label}'{where}")

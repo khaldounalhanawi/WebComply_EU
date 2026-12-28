@@ -38,8 +38,8 @@ async def read_tree(cdp: CDPSession) -> dict[str, TreeNode]:
 	"""Chromium's accessibility tree of the main page, by node ID.
 	Built by the browser, it also holds what sits in closed shadow
 	roots, which the page's own JavaScript can't open."""
-	answer = await cdp.send("Accessibility.getFullAXTree")
 	nodes = {}
+	answer = await cdp.send("Accessibility.getFullAXTree")
 	for raw in answer["nodes"]:
 		nodes[raw["nodeId"]] = TreeNode(
 			role=raw.get("role", {}).get("value", ""),
@@ -146,8 +146,8 @@ class TreeSearch:
 				box = BoundingBox(**found["box"])
 				if found["hidden"] is not None or box.width * box.height > self.max_area:
 					return None
-				element = f'{parent.role} "{parent.name}"' if parent.name else parent.role
 				buttons = await self.list_buttons(parent_id)
+				element = f'{parent.role} "{parent.name}"' if parent.name else parent.role
 				return ConsentBlock(element=element, text=text, box=box, buttons=buttons)
 			parent_id = parent.parent
 		return None

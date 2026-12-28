@@ -254,8 +254,8 @@ async def check_for_banner(
 	the first check and the first check of the long phase, nothing
 	more. Notes the hit, when its check began and the phase (quick or
 	long) in `search`."""
-	start = time.monotonic()
 	heavy_runs = 0
+	start = time.monotonic()
 	while True:
 		check_started_s = time.monotonic() - start
 		last_check = check_started_s + POLL_INTERVAL_S > long_wait_s
@@ -356,8 +356,8 @@ def log_banner(search: BannerSearch, long_wait_s: float) -> None:
 	if hit is None:
 		log.info("banner: none seen in %gs by the detector, the rules, the deep search or the tree", long_wait_s)
 		return
-	when = f"after {search.found_after_s:g}s, {search.phase} phase"
 	finder = hit.found_by.replace("_", " ")
+	when = f"after {search.found_after_s:g}s, {search.phase} phase"
 	if hit.method in ("cmp_selector", "cmp_rule"):
 		log.info("banner found by %s %s: %s (%s)", finder, when, hit.cmp, hit.selector)
 	else:

@@ -142,9 +142,9 @@ async def take_snapshot(session: BrowserSession, first_look: FirstLook, settings
 	loaded page. First party is the final site, or the typed one for a
 	failed page."""
 	page = session.page
+	loaded = first_look.loaded
 	start_url = first_look.redirect_chain[0] if first_look.redirect_chain else page.url
 	site = find_site_domain(first_look.final_url or start_url)
-	loaded = first_look.loaded
 	try:
 		await collect_network(session, first_look, site)
 		if loaded:

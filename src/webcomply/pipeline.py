@@ -73,8 +73,8 @@ async def look_at_site(browser: Browser, record: ScanRecord, setup: ScannerSetup
 	"""Node 1 in a fresh context: load the site, take the first look
 	and write its files. Returns the open session and the look; the
 	caller closes the session."""
-	settings = setup.settings
 	files = FIRST_LOOK_FILES
+	settings = setup.settings
 	session, first_look = await load_site(browser, record.url, settings, record.scan_dir, files.har_prefix)
 	try:
 		await take_snapshot(session, first_look, settings)
@@ -143,10 +143,10 @@ async def scan(url: str, setup: ScannerSetup, browser: Browser) -> ScanRecord:
 	page nodes 5–12 while it is still open. Always writes
 	`scan_record.json`; the site is finished by the caller
 	(`scan_multiple`)."""
+	session = None
 	settings = setup.settings
 	record = create_scan_record(url, settings.scans_dir)
 	token = current_scan_dir.set(record.scan_dir)
-	session = None
 	try:
 		log.info("scan %s started: %s (site domain %s)", record.scan_id, url, record.site_domain)
 		log.debug("timeout %gs, traffic wait %gs, dir %s", settings.timeout_s, settings.traffic_wait_s, record.scan_dir)
@@ -205,8 +205,8 @@ async def revisit_captcha_site(
 	files = CAPTCHA_RELOAD_FILES
 	session, look = await load_site(browser, record.url, settings, record.scan_dir, files.har_prefix)
 	try:
-		cleared = await wait_after_reload(session, look, record.url, settings)
 		cookie_names = []
+		cleared = await wait_after_reload(session, look, record.url, settings)
 		if cleared is None:
 			await take_snapshot(session, look, settings)
 		else:

@@ -78,8 +78,8 @@ def build_prompt(first_look: FirstLook) -> str:
 	host = urlsplit(first_look.final_url or "").hostname or "unknown"
 	title = clean_text(first_look.title or "")
 	overlay = clean_text(first_look.overlay_text or "")
-	page = clean_text(first_look.text or "")
 	overlay = overlay[:TEXT_BUDGET]
+	page = clean_text(first_look.text or "")
 	page = page[: TEXT_BUDGET - len(overlay)]
 	overlay_line = "(no large overlay)" if first_look.overlay_text is None else overlay
 	return (

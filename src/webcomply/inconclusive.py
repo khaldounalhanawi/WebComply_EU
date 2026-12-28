@@ -59,10 +59,10 @@ def build_inconclusive(record: ScanRecord) -> ScanResult | None:
 	reason_code, reason = find_reason(record, gate)
 	if reason_code is None:
 		return None
+	step = record.captcha
+	look = record.first_look
 	pending = reason_code == "captcha_deferred"
 	rules: dict[str, RuleState] = {} if pending else dict.fromkeys(RULE_IDS, "INCONCLUSIVE")
-	look = record.first_look
-	step = record.captcha
 	return ScanResult(
 		scan_id=record.scan_id,
 		url=record.url,

@@ -172,8 +172,8 @@ def test_reload_with_captcha_stays_captcha(tmp_path: Path) -> None:
 async def test_captcha_site_is_loaded_again_at_the_end(
 	browser: Browser, site_url: str, settings: WebComplySettings
 ) -> None:
-	urls = [f"{site_url}/challenge-once?id=end", f"{site_url}/ok.html"]
 	prompter = FakePrompter(True)
+	urls = [f"{site_url}/challenge-once?id=end", f"{site_url}/ok.html"]
 	records = await scan_multiple(urls, ScannerSetup(settings=settings), browser, prompter)
 	captcha_record = records[0]
 	assert prompter.counts == [1]
@@ -181,9 +181,9 @@ async def test_captcha_site_is_loaded_again_at_the_end(
 	assert captcha_record.gate.status == "valid"
 	assert captcha_record.captcha is not None
 	assert captcha_record.captcha.outcome == "no_captcha_on_reload"
-	first_pass = captcha_record.captcha.captcha_looks[0]
 	reload = captcha_record.first_look
 	other_site = records[1].first_look
+	first_pass = captcha_record.captcha.captcha_looks[0]
 	assert reload is not None
 	assert other_site is not None
 	times = [first_pass.t_snapshot, other_site.t_snapshot, reload.t_snapshot]
@@ -426,8 +426,8 @@ async def test_closing_the_window_ends_the_wait(browser: Browser, site_url: str,
 @pytest.mark.browser
 async def test_closing_the_window_during_a_check(browser: Browser, site_url: str, settings: WebComplySettings) -> None:
 	settings.captcha_wait_s = 20
-	prompter = FakePrompter(browser=browser, action=close_during_check)
 	urls = [f"{site_url}/challenge", f"{site_url}/ok.html"]
+	prompter = FakePrompter(browser=browser, action=close_during_check)
 	records = await scan_multiple(urls, ScannerSetup(settings=settings), browser, prompter)
 	step = records[0].captcha
 	assert step is not None

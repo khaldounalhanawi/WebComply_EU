@@ -375,8 +375,8 @@ async def test_no_consent_banner_seen_but_one_in_the_tree_asks_for_a_human() -> 
 
 
 async def test_consent_banner_seen_needs_no_tree_hint() -> None:
-	reply = {"seen": "a consent dialog at the bottom", "verdict": "consent_banner", "short_reason": "consent"}
 	tree = TreeText("accessibility/01_page.yaml", CONSENT_SECTION)
+	reply = {"seen": "a consent dialog at the bottom", "verdict": "consent_banner", "short_reason": "consent"}
 	result = await ask_vision_llm(create_vision_agent(answer_with(reply)), make_png(), [tree], make_first_look())
 	assert result.unsure is None
 	assert result.tree_hint is None

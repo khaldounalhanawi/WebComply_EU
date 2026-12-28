@@ -82,8 +82,8 @@ def list_redirect_chain(session: BrowserSession) -> list[str]:
 	"""Every address the main page was sent to in the current look,
 	ending with the address the guard refused, if any. Also filled
 	when loading failed."""
-	chain = list(session.recorder.look_route)
 	blocked_url = session.guard.blocked_url
+	chain = list(session.recorder.look_route)
 	if blocked_url is not None and (not chain or chain[-1] != blocked_url):
 		chain.append(blocked_url)  # a refused redirect step is never requested, so the recorder can't see it
 	return chain
@@ -106,8 +106,8 @@ async def settle_page(page: Page, url: str, settings: WebComplySettings, first_l
 async def visit(session: BrowserSession, url: str, settings: WebComplySettings, attempt: int) -> FirstLook:
 	"""Go to `url` and note how it went. A failure is recorded in
 	`error`, with the route up to it."""
-	first_look = FirstLook(attempts=attempt)
 	response = None
+	first_look = FirstLook(attempts=attempt)
 	try:
 		response = await settle_page(session.page, url, settings, first_look)
 		if response is None:
@@ -141,8 +141,8 @@ async def look_again(session: BrowserSession, url: str, settings: WebComplySetti
 	if session.guard.blocked_reason is not None:
 		first_look.error = session.guard.blocked_reason
 		return first_look
-	main_document = session.recorder.main_document
 	final_site = find_site_domain(page.url)
+	main_document = session.recorder.main_document
 	first_look.status = None if main_document is None else main_document.status
 	first_look.final_url = page.url
 	first_look.redirected_to_site = final_site if final_site != find_site_domain(url) else None

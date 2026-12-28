@@ -56,8 +56,8 @@ class NavigationGuard:
 			self.blocked_reason = reason
 			self.blocked_url = target
 			log.warning("%s", reason)
-		command = "Fetch.continueRequest" if reason is None else "Fetch.failRequest"
 		params: dict[str, Any] = {"requestId": event["requestId"]}
+		command = "Fetch.continueRequest" if reason is None else "Fetch.failRequest"
 		if reason is not None:
 			params["errorReason"] = "BlockedByClient"
 		if self.cdp is None:

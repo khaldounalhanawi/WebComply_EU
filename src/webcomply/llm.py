@@ -49,9 +49,9 @@ async def ping_model(agent: Agent[None, Any]) -> tuple[str | None, LlmUsage]:
 	"""Startup check: one tiny call to the agent's model. Returns why
 	it failed (None if it answered) and the call's usage, which counts
 	toward the bill either way."""
+	problem = None
 	usage = RunUsage()
 	started = time.monotonic()
-	problem = None
 	try:
 		ping_agent = Agent(agent.model, model_settings=PING_SETTINGS)
 		await ping_agent.run(PING_PROMPT, usage=usage)

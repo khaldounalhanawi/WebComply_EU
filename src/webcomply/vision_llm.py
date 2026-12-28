@@ -113,8 +113,8 @@ def clean_tree(text: str) -> str:
 def read_section(lines: list[str], start: int) -> list[str] | None:
 	"""The line at `start` and the lines nested under it; None when
 	that part is longer than `SECTION_MAX_CHARS`."""
-	indent = len(lines[start]) - len(lines[start].lstrip(" "))
 	section = [lines[start]]
+	indent = len(lines[start]) - len(lines[start].lstrip(" "))
 	size = len(lines[start])
 	for line in lines[start + 1 :]:
 		if len(line) - len(line.lstrip(" ")) <= indent:
@@ -148,8 +148,8 @@ def put_dialogs_first(text: str) -> str:
 	"""The tree with every `dialog` / `alertdialog` part (the line and
 	the lines nested under it) moved to the front: popups often come
 	last in the page code and would be cut away first."""
-	dialogs = []
 	rest = []
+	dialogs = []
 	dialog_indent = None
 	for line in text.split("\n"):
 		indent = len(line) - len(line.lstrip(" "))
@@ -169,8 +169,8 @@ def trim_trees(trees: list[TreeText]) -> tuple[str, list[TreeSent]]:
 	"""The trees in order (page first), each with its dialogs first
 	and under a header line, cut to `TREE_BUDGET` at a line end; and
 	how much of each file was sent."""
-	parts = []
 	sent = []
+	parts = []
 	left = TREE_BUDGET
 	for tree in trees:
 		cleaned = clean_tree(tree.text)
@@ -193,8 +193,8 @@ def build_vision_prompt(
 	"""The text sent with the screenshot: host, screenshot size, then
 	the trees between the delimiters."""
 	host = urlsplit(first_look.final_url or "").hostname or "unknown"
-	tree_text, sent = trim_trees(trees)
 	width, height = size
+	tree_text, sent = trim_trees(trees)
 	prompt = (
 		f"Host: {host}\nScreenshot: {width}x{height} pixels.\n"
 		f"Accessibility trees (page first, then frames; cut to {TREE_BUDGET} characters):\n"
@@ -206,8 +206,8 @@ def build_vision_prompt(
 def check_button_boxes(answer: VisionAnswer, size: tuple[int, int]) -> str | None:
 	"""Why a button box can't be right (no size, or off the
 	screenshot); None when all are fine."""
-	width, height = size
 	buttons = {"accept": answer.accept, "reject": answer.reject, "settings": answer.settings}
+	width, height = size
 	for role, button in buttons.items():
 		if button is None:
 			continue
