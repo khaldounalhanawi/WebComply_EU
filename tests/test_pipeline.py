@@ -53,7 +53,7 @@ def test_finish_site_writes_nothing_for_a_valid_site(tmp_path: Path) -> None:
 async def test_blocked_site_gets_an_inconclusive_result(
 	browser: Browser, site_url: str, settings: WebComplySettings
 ) -> None:
-	record = await scan(f"{site_url}/missing.html", ScannerSetup(settings=settings), browser)
+	[record] = await scan_multiple([f"{site_url}/missing.html"], ScannerSetup(settings=settings), browser)
 	saved = json.loads((record.scan_dir / "result.json").read_text(encoding="utf-8"))
 	assert saved["status"] == "INCONCLUSIVE"
 	assert saved["reason_code"] == "http_error"
@@ -80,7 +80,7 @@ async def test_scan_records_first_look(browser: Browser, site_url: str, settings
 
 @pytest.mark.browser
 async def test_scan_finds_the_banner(browser: Browser, site_url: str, settings: WebComplySettings) -> None:
-	record = await scan(f"{site_url}/banner.html", ScannerSetup(settings=settings), browser)
+	[record] = await scan_multiple([f"{site_url}/banner.html"], ScannerSetup(settings=settings), browser)
 	assert record.banner is not None
 	assert record.banner.hit is not None
 	assert record.banner.hit.cmp == "OneTrust"
