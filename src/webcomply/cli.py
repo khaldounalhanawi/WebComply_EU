@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 import sys
 import threading
 from dataclasses import replace
@@ -256,6 +257,7 @@ def configure(verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Sho
 	read from the environment only."""
 	setup_logging(verbose)
 	load_dotenv(".env")  # never overrides variables that are already set
+	os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")  # the CLI owns its terminal output
 
 
 @app.command("scan")

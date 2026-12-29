@@ -29,11 +29,12 @@ from webcomply.loader import load_site, log_first_look
 from webcomply.navigator import measure_first_layer
 from webcomply.records import FirstLook, GateResult, LlmStepUsage, ScanRecord
 from webcomply.run_index import RejectedLine, RunIndex, add_aborted_site, add_site, end_run, start_run
-from webcomply.snapshot import log_snapshot, take_snapshot
+from webcomply.snapshot import log_snapshot, take_network_snapshot, take_snapshot
 from webcomply.urls import find_site_domain
 from webcomply.vision import run_vision_check
 from webcomply.writer import (
 	AFTER_CAPTCHA_FILES,
+	BEFORE_CLICK_SCREENSHOT,
 	CAPTCHA_RELOAD_FILES,
 	FIRST_LOOK_FILES,
 	PageFiles,
@@ -96,6 +97,14 @@ async def handle_valid_page(session: BrowserSession, record: ScanRecord, setup: 
 		return
 	record.first_layer, handles = await measure_first_layer(session.page, record.banner)
 	record.banner_dom = await measure_banner_dom(session.page, handles, record.scan_dir)
+	if handles is None:
+		return
+	site = find_site_domain(session.page.url)
+	timeout_s = setup.settings.timeout_s
+	before_click = await take_network_snapshot(
+		session, "before_click", site, record.scan_dir, BEFORE_CLICK_SCREENSHOT, timeout_s
+	)
+	record.snapshots.append(before_click)
 
 
 async def detect_banner(page: Page, record: ScanRecord, setup: ScannerSetup) -> None:

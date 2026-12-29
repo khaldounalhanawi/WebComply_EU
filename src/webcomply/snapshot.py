@@ -1,15 +1,17 @@
 import logging
 from datetime import UTC, datetime
+from pathlib import Path
 
-from playwright.async_api import Cookie, Frame, Page
+from playwright.async_api import BrowserContext, Cookie, Frame, Page
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from webcomply.browser import BrowserSession
 from webcomply.config import WebComplySettings
 from webcomply.loader import describe_navigation_error
-from webcomply.records import CookieEntry, FirstLook, FrameEntry, RequestEntry
+from webcomply.records import CookieEntry, FirstLook, FrameEntry, NetworkSnapshot, RequestEntry, SnapshotName
 from webcomply.urls import find_site_domain
+from webcomply.writer import write_screenshot
 
 log = logging.getLogger(__name__)
 
@@ -177,3 +179,58 @@ def log_snapshot(first_look: FirstLook) -> None:
 	log.debug("other sites contacted: %s", ", ".join(first_look.third_party_domains) or "none")
 	if first_look.downloads:
 		log.warning("the site tried to send %d file(s)", len(first_look.downloads))
+
+
+async def read_cookies(context: BrowserContext, site: str) -> tuple[list[CookieEntry], str | None]:
+	"""The browser's cookies as entries, marked against `site`; or
+	none and why they could not be read."""
+	try:
+		cookies = await context.cookies()
+	except PlaywrightError as error:
+		return [], error.message
+	return list_cookies(cookies, site), None
+
+
+async def save_screenshot(page: Page, scan_dir: Path, relative: str, timeout_s: float) -> tuple[str | None, str | None]:
+	"""Write a viewport screenshot to `relative` in the scan folder;
+	returns its path (None without one) and an error, if any."""
+	try:
+		screenshot = await take_screenshot(page, timeout_s)
+	except PlaywrightError as error:
+		return None, error.message
+	return write_screenshot(screenshot, scan_dir, relative), None
+
+
+async def take_network_snapshot(
+	session: BrowserSession, name: SnapshotName, site: str, scan_dir: Path, screenshot_file: str, timeout_s: float
+) -> NetworkSnapshot:
+	"""Node 11: read the cookies and end the request window at the
+	same moment, both marked first or third party against `site`,
+	then write a viewport screenshot to `screenshot_file`."""
+	cookies, error = await read_cookies(session.context, site)
+	taken_at = datetime.now(UTC)
+	requests = session.recorder.end_window()
+	for entry in requests:
+		entry.third_party = entry.domain != site  # the recorder's own entries: each is in one window only
+	screenshot_path = None
+	if error is None:
+		screenshot_path, error = await save_screenshot(session.page, scan_dir, screenshot_file, timeout_s)
+	snapshot = NetworkSnapshot(
+		name=name, taken_at=taken_at, requests=requests, cookies=cookies, screenshot_file=screenshot_path, error=error
+	)
+	log_network_snapshot(snapshot)
+	return snapshot
+
+
+def log_network_snapshot(snapshot: NetworkSnapshot) -> None:
+	"""One line for the user about a snapshot."""
+	third_party = [entry for entry in snapshot.requests if entry.third_party]
+	log.info(
+		"snapshot %s: %d requests since the last one (%d to other sites), %d cookies",
+		snapshot.name,
+		len(snapshot.requests),
+		len(third_party),
+		len(snapshot.cookies),
+	)
+	if snapshot.error is not None:
+		log.warning("snapshot %s is incomplete: %s", snapshot.name, snapshot.error)

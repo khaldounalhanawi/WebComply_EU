@@ -17,6 +17,9 @@ class RequestEntry(BaseModel):
 	status: int | None = None  # None: no answer (yet), or the request failed
 	failure: str | None = None  # e.g. `net::ERR_BLOCKED_BY_CLIENT`
 	third_party: bool | None = None  # set when the first look is taken, against the final site
+	# the names in its Cookie header, read once the answer came; None: not known (no answer when read, or the
+	# page closed first)
+	cookies_sent: list[str] | None = None
 
 
 class CookieEntry(BaseModel):
@@ -426,6 +429,22 @@ class BannerDom(BaseModel):
 	error: str | None = None  # why nothing could be measured
 
 
+SnapshotName = Literal["before_click", "after_reject", "after_reload"]
+
+
+class NetworkSnapshot(BaseModel):
+	"""The cookies at one named moment of the navigator, and the
+	requests sent since the previous snapshot (node 11)."""
+
+	name: SnapshotName
+	taken_at: datetime  # UTC: when the cookies were read and the window closed
+	# its window: from the previous snapshot, or the start of the look, up to `taken_at`
+	requests: list[RequestEntry] = []
+	cookies: list[CookieEntry] = []
+	screenshot_file: str | None = None
+	error: str | None = None  # why the snapshot is incomplete
+
+
 class ScanRecord(BaseModel):
 	"""The facts of one scan, written to `scan_record.json` and sealed
 	by node 13. Nodes 1–12 add their own fields; judgments (verdict,
@@ -443,6 +462,7 @@ class ScanRecord(BaseModel):
 	banner: BannerSearch | None = None  # set only when the latest look passed the gate (node 5)
 	first_layer: FirstLayer | None = None  # set only when a banner was on the screen (node 8a)
 	banner_dom: BannerDom | None = None  # set only when the first layer was read (node 10a)
+	snapshots: list[NetworkSnapshot] = []  # in the order taken (node 11); none without a first layer to click on
 
 
 # The verdict on a scan (node 4, later node 15). Not a fact: it lives in `result.json`, outside the seal.

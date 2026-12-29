@@ -1,13 +1,16 @@
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
-from playwright.async_api import Browser, Cookie
+from playwright.async_api import Browser, Cookie, Page
 
 from webcomply.browser import BrowserSession
 from webcomply.config import WebComplySettings
 from webcomply.loader import WINDOW_CLOSED, load_site
+from webcomply.network_recorder import read_cookie_names
 from webcomply.records import FirstLook, RequestEntry
-from webcomply.snapshot import list_cookies, mark_requests, take_snapshot
+from webcomply.snapshot import list_cookies, mark_requests, take_network_snapshot, take_snapshot
+from webcomply.urls import find_site_domain
 
 
 def make_request(url: str, domain: str) -> RequestEntry:
@@ -172,3 +175,56 @@ async def test_snapshot_without_large_overlay(browser: Browser, site_url: str, s
 	session, first_look = await load_and_snapshot(browser, f"{site_url}/no-overlay.html", settings)
 	await session.close()
 	assert first_look.overlay_text is None
+
+
+def test_read_cookie_names() -> None:
+	assert read_cookie_names(["a=1; b=x=y", " c=3 "]) == ["a", "b", "c"]
+	assert read_cookie_names([]) == []
+
+
+async def wait_for_cookie_names(entry: RequestEntry, page: Page) -> None:
+	"""The recorder reads them in the background, once the answer is
+	in."""
+	for _ in range(20):
+		if entry.cookies_sent is not None:
+			return
+		await page.wait_for_timeout(100)
+
+
+@pytest.mark.browser
+async def test_network_snapshots_split_the_requests_into_windows(
+	browser: Browser, site_url: str, settings: WebComplySettings, tmp_path: Path
+) -> None:
+	site = find_site_domain(site_url)
+	timeout_s = settings.timeout_s
+	session, _ = await load_site(browser, f"{site_url}/ok.html", settings)
+	await session.page.evaluate("async () => { document.cookie = 'seen=1'; await fetch('/ok.html?second'); }")
+	before = await take_network_snapshot(session, "before_click", site, tmp_path, "shots/before.png", timeout_s)
+	await session.page.evaluate("async () => { await fetch('/ok.html?third'); }")
+	after = await take_network_snapshot(session, "after_reject", site, tmp_path, "shots/after.png", timeout_s)
+	await wait_for_cookie_names(after.requests[0], session.page)
+	await session.close()
+	assert [entry.url for entry in before.requests] == [f"{site_url}/ok.html", f"{site_url}/ok.html?second"]
+	assert [entry.url for entry in after.requests] == [f"{site_url}/ok.html?third"]
+	assert before.requests[0].cookies_sent == []
+	assert before.requests[1].cookies_sent == ["seen"]
+	assert after.requests[0].cookies_sent == ["seen"]
+	assert before.requests[0].third_party is False
+	assert [cookie.name for cookie in before.cookies] == ["seen"]
+	assert before.screenshot_file == "shots/before.png"
+	assert (tmp_path / "shots" / "before.png").read_bytes().startswith(b"\x89PNG")
+	assert before.error is None
+
+
+@pytest.mark.browser
+async def test_network_snapshot_after_the_window_closed(
+	browser: Browser, site_url: str, settings: WebComplySettings, tmp_path: Path
+) -> None:
+	site = find_site_domain(site_url)
+	session, _ = await load_site(browser, f"{site_url}/ok.html", settings)
+	await session.page.close()  # the user closes the window
+	snapshot = await take_network_snapshot(session, "before_click", site, tmp_path, "shots/x.png", settings.timeout_s)
+	await session.close()
+	assert snapshot.error is not None
+	assert snapshot.screenshot_file is None
+	assert [entry.url for entry in snapshot.requests] == [f"{site_url}/ok.html"]  # kept for the rules all the same

@@ -10,6 +10,17 @@ from webcomply.urls import find_site_domain
 log = logging.getLogger(__name__)
 
 
+def read_cookie_names(cookie_headers: list[str]) -> list[str]:
+	"""The cookie names in a request's Cookie headers, in order."""
+	names = []
+	for header in cookie_headers:
+		for pair in header.split(";"):
+			name = pair.split("=", 1)[0].strip()
+			if name:
+				names.append(name)
+	return names
+
+
 class NetworkRecorder:
 	"""Records every request of a browser context with its answer, and
 	every file the site tries to send. Attach it before the page
@@ -28,10 +39,12 @@ class NetworkRecorder:
 		self.navigation_start: tuple[int, int] = (0, 0)
 		# Node 3: a new look can begin in the same context after a captcha; earlier traffic belongs to the captcha
 		self.look_start: tuple[int, int] = (0, 0)
+		self.window_start = 0  # node 11: the first request not yet in a snapshot
 
 	def attach(self, context: BrowserContext, page: Page) -> None:
 		self.main_frame = page.main_frame
 		context.on("request", self.on_request)
+		context.on("request", self.read_sent_cookies)
 		context.on("response", self.on_response)
 		context.on("requestfailed", self.on_failed)
 		page.on("download", self.on_download)
@@ -41,11 +54,21 @@ class NetworkRecorder:
 		`look_requests` and `look_route` leave out everything before
 		it. The HAR keeps the whole session."""
 		self.look_start = start
+		self.window_start = start[0]
 
 	def mark_now(self) -> tuple[int, int]:
 		"""The current end of the recording, as a start for
 		`start_look`."""
 		return (len(self.requests), len(self.route))
+
+	def end_window(self) -> list[RequestEntry]:
+		"""The requests since the last call (or the start of the
+		look), and start a new window. They are the recorder's own
+		entries, so an answer or the cookies sent that come later
+		still reach them."""
+		window = self.requests[self.window_start :]
+		self.window_start = len(self.requests)
+		return window
 
 	@property
 	def look_requests(self) -> list[RequestEntry]:
@@ -73,6 +96,19 @@ class NetworkRecorder:
 		if main_navigation:
 			self.route.append(request.url)
 			self.main_document = entry
+
+	async def read_sent_cookies(self, request: Request) -> None:
+		"""Note the names of the cookies `request` sent. Playwright
+		gives its Cookie header only once the answer came."""
+		entry = self.entries.get(request)
+		if entry is None:
+			return
+		try:
+			headers = await request.headers_array()
+		except PlaywrightError:
+			return  # the page closed before the answer: the names stay unknown
+		cookie_headers = [header["value"] for header in headers if header["name"].lower() == "cookie"]
+		entry.cookies_sent = read_cookie_names(cookie_headers)
 
 	def is_main_frame(self, request: Request) -> bool:
 		try:

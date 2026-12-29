@@ -100,8 +100,11 @@ async def test_scan_measures_the_first_layer(browser: Browser, site_url: str, se
 	meanings = [button["meaning"] for button in saved["first_layer"]["buttons"]]
 	assert meanings == ["accept", "reject"]
 	assert [control["name"] for control in saved["banner_dom"]["controls"]] == ["Alle akzeptieren", "Ablehnen"]
+	assert [snapshot["name"] for snapshot in saved["snapshots"]] == ["before_click"]
+	assert saved["snapshots"][0]["requests"][0]["url"] == f"{site_url}/banner.html"
 	sums = (record.scan_dir / "SHA256SUMS").read_text(encoding="utf-8")
 	assert "banner.html.txt" in sums  # the banner's page code is sealed with the rest
+	assert "screenshots/06_before_click.png" in sums
 
 
 @pytest.mark.browser
@@ -112,6 +115,7 @@ async def test_page_without_a_banner_has_no_first_layer(
 	assert record.banner is not None
 	assert record.first_layer is None
 	assert record.banner_dom is None
+	assert record.snapshots == []
 
 
 @pytest.mark.browser
