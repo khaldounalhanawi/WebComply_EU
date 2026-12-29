@@ -1,0 +1,191 @@
+import json
+import logging
+import re
+from datetime import UTC, datetime
+from typing import Literal
+
+from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import Frame, Page
+
+from webcomply.accessibility_tree import list_controls
+from webcomply.banner_words import ACCEPT_LABELS, PRIVACY_LABELS, REJECT_LABELS, SAVE_LABELS, SETTINGS_LABELS
+from webcomply.records import (
+	BannerButton,
+	BannerHit,
+	BannerSearch,
+	BoundingBox,
+	ButtonMeaning,
+	FirstLayer,
+	LayerButton,
+	VisionResult,
+)
+
+log = logging.getLogger(__name__)
+
+LABELS: list[tuple[ButtonMeaning, re.Pattern[str]]] = [
+	("reject", re.compile("|".join(REJECT_LABELS))),
+	("save", re.compile("|".join(SAVE_LABELS))),
+	("settings", re.compile("|".join(SETTINGS_LABELS))),
+	("accept", re.compile("|".join(ACCEPT_LABELS))),
+	("privacy", re.compile("|".join(PRIVACY_LABELS))),
+]
+SNAPSHOT_CONTROL = re.compile(r'^\s*- (button|link) "((?:[^"\\]|\\.)*)"', re.MULTILINE)
+SNAPSHOT_TIMEOUT_MS = 5000
+LOCATE_TIMEOUT_MS = 1000  # per element: reading the box of an element that is already there
+LOGGED_MEANINGS = ("reject", "accept", "settings", "save", "privacy")
+
+
+def read_meaning(name: str) -> ButtonMeaning:
+	"""What a button or link does, from its name and the label lists;
+	`other` when no list knows it."""
+	text = " ".join(name.lower().replace("’", "'").split())
+	for meaning, pattern in LABELS:
+		if pattern.search(text):
+			return meaning
+	return "other"
+
+
+def read_quoted(text: str) -> str:
+	"""A name as the accessibility snapshot quotes it, unescaped; as
+	written when it isn't valid JSON."""
+	try:
+		return json.loads(f'"{text}"')
+	except ValueError:
+		return text
+
+
+async def list_frame_controls(frame: Frame) -> list[BannerButton]:
+	"""The named buttons and links of an iframe, read from its
+	accessibility snapshot and found by role and exact name for their
+	boxes. A control with no box is left out."""
+	snapshot = await frame.locator("body").aria_snapshot(timeout=SNAPSHOT_TIMEOUT_MS)
+	controls = []
+	seen = set()
+	for match in SNAPSHOT_CONTROL.finditer(snapshot):
+		role: Literal["button", "link"] = "button" if match.group(1) == "button" else "link"
+		name = read_quoted(match.group(2))
+		if (role, name) in seen:
+			continue
+		seen.add((role, name))
+		box = await frame.get_by_role(role, name=name, exact=True).first.bounding_box(timeout=LOCATE_TIMEOUT_MS)
+		if box is not None:
+			controls.append(BannerButton(role=role, name=name, box=BoundingBox(**box)))
+	return controls
+
+
+def holds_middle(area: BoundingBox, box: BoundingBox) -> bool:
+	"""Whether the middle of `box` lies inside `area`."""
+	middle_x = box.x + box.width / 2
+	middle_y = box.y + box.height / 2
+	return area.x <= middle_x <= area.x + area.width and area.y <= middle_y <= area.y + area.height
+
+
+def place_buttons(
+	controls: list[BannerButton], banner: BoundingBox, viewport: BoundingBox, frame_url: str | None
+) -> list[LayerButton]:
+	"""The controls whose middle is inside the banner's box, each
+	once, with its meaning and whether it is on the screen."""
+	buttons = []
+	seen = set()
+	for control in controls:
+		key = (control.role, control.name, control.box.x, control.box.y)
+		if key in seen or not holds_middle(banner, control.box):
+			continue
+		seen.add(key)
+		buttons.append(
+			LayerButton(
+				role=control.role,
+				name=control.name,
+				meaning=read_meaning(control.name),
+				box=control.box,
+				on_screen=holds_middle(viewport, control.box),
+				frame_url=frame_url,
+			)
+		)
+	return buttons
+
+
+def find_banner_frame(page: Page, hit: BannerHit, vision: VisionResult | None) -> tuple[Frame | None, str | None]:
+	"""The frame the banner is in, with its URL (None for the page
+	itself); a vision hit is in the frame of its first located
+	button. The frame is None when that iframe is gone."""
+	frame_url = hit.frame_url
+
+	if vision is not None and vision.buttons_found:
+		frame_url = vision.buttons_found[0].frame_url
+	if frame_url is None:
+		return page.main_frame, None
+
+	for frame in page.frames:
+		if frame.url == frame_url and not frame.is_detached():
+			return frame, frame_url
+
+	return None, frame_url
+
+
+async def read_layer(page: Page, hit: BannerHit, vision: VisionResult | None) -> FirstLayer:
+	"""The banner's first layer: its controls from the page's
+	accessibility tree, or from the snapshot of the banner's
+	iframe. cdp = Chrome DevTools Protocol"""
+	read_from: Literal["page_tree", "iframe"]
+	measured_at = datetime.now(UTC)
+
+	frame, frame_url = find_banner_frame(page, hit, vision)
+	if frame is None:
+		return FirstLayer(measured_at=measured_at, error=f"the banner's iframe is gone: {frame_url}")
+
+	if frame == page.main_frame:
+		cdp = await page.context.new_cdp_session(page)
+		try:
+			controls = await list_controls(cdp)
+		finally:
+			await cdp.detach()
+		read_from = "page_tree"
+	else:
+		controls = await list_frame_controls(frame)
+		read_from = "iframe"
+
+	size = page.viewport_size or {"width": 0, "height": 0}
+	viewport = BoundingBox(x=0, y=0, width=size["width"], height=size["height"])
+	buttons = place_buttons(controls, hit.bounding_box, viewport, frame_url)
+
+	return FirstLayer(measured_at=measured_at, read_from=read_from, buttons=buttons)
+
+
+async def measure_first_layer(page: Page, search: BannerSearch) -> FirstLayer | None:
+	"""Node 8a: the buttons and links inside the banner on the screen,
+	with what each one does, before any click. None when no banner is
+	on the screen."""
+	hit = search.hit
+	if hit is None:
+		return None
+
+	unlocated = "llm_vision" and (search.vision is None or not search.vision.buttons_found)
+	if hit.found_by == "llm_vision" and unlocated:
+		layer = FirstLayer(
+			measured_at=datetime.now(UTC),
+			error="none of the buttons the vision check named was found in the page",
+		)
+	else:
+		try:
+			layer = await read_layer(page, hit, search.vision)
+		except PlaywrightError as error:
+			layer = FirstLayer(measured_at=datetime.now(UTC), error=error.message)
+
+	log_first_layer(layer)
+	return layer
+
+
+def log_first_layer(layer: FirstLayer) -> None:
+	"""One line for the user about the banner's first layer."""
+	if layer.error is not None:
+		log.warning("first layer not measured: %s", layer.error)
+		return
+	names: dict[str, str] = {}
+	for button in layer.buttons:
+		names.setdefault(button.meaning, button.name)
+	parts = [f"{meaning} '{names[meaning]}'" for meaning in LOGGED_MEANINGS if meaning in names]
+	known = ", ".join(parts) or "none with a known label"
+	log.info("first layer: %d buttons and links; %s", len(layer.buttons), known)
+	if "reject" not in names:
+		log.warning("first layer: no reject button found by its label")

@@ -25,6 +25,7 @@ from webcomply.human_captcha import (
 )
 from webcomply.inconclusive import build_inconclusive
 from webcomply.loader import load_site, log_first_look
+from webcomply.navigator import measure_first_layer
 from webcomply.records import FirstLook, GateResult, LlmStepUsage, ScanRecord
 from webcomply.run_index import RejectedLine, RunIndex, add_aborted_site, add_site, end_run, start_run
 from webcomply.snapshot import log_snapshot, take_snapshot
@@ -90,6 +91,8 @@ async def handle_valid_page(session: BrowserSession, record: ScanRecord, setup: 
 	"""Nodes 5–12 on a page that passed the gate, while its session is
 	still open."""
 	await detect_banner(session.page, record, setup)
+	if record.banner is not None:
+		record.first_layer = await measure_first_layer(session.page, record.banner)
 
 
 async def detect_banner(page: Page, record: ScanRecord, setup: ScannerSetup) -> None:

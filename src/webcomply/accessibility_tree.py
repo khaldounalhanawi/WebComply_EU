@@ -89,6 +89,21 @@ async def read_element(cdp: CDPSession, backend_id: int | None, text_chars: int)
 	return answer["result"].get("value")
 
 
+async def list_controls(cdp: CDPSession) -> list[BannerButton]:
+	"""Every named button and link of the main page that has a box,
+	from Chromium's accessibility tree (closed shadow roots included),
+	in the tree's order."""
+	nodes = await read_tree(cdp)
+	controls = []
+	for node in nodes.values():
+		if node.role not in CONTROL_ROLES or node.ignored or not node.name:
+			continue
+		box = await read_box(cdp, node.backend_id)
+		if box is not None:
+			controls.append(BannerButton(role=node.role, name=node.name, box=box))
+	return controls
+
+
 @dataclass
 class TreeSearch:
 	"""Looks for a consent block in one read of the tree, with the

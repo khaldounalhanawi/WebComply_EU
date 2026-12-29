@@ -94,6 +94,23 @@ async def test_scan_finds_the_banner(browser: Browser, site_url: str, settings: 
 
 
 @pytest.mark.browser
+async def test_scan_measures_the_first_layer(browser: Browser, site_url: str, settings: WebComplySettings) -> None:
+	[record] = await scan_multiple([f"{site_url}/banner.html"], ScannerSetup(settings=settings), browser)
+	saved = json.loads((record.scan_dir / "scan_record.json").read_text(encoding="utf-8"))
+	meanings = [button["meaning"] for button in saved["first_layer"]["buttons"]]
+	assert meanings == ["accept", "reject"]
+
+
+@pytest.mark.browser
+async def test_page_without_a_banner_has_no_first_layer(
+	browser: Browser, site_url: str, settings: WebComplySettings
+) -> None:
+	record = await scan(f"{site_url}/ok.html", ScannerSetup(settings=settings), browser)
+	assert record.banner is not None
+	assert record.first_layer is None
+
+
+@pytest.mark.browser
 async def test_no_vision_check_when_the_search_found_a_banner(
 	browser: Browser, site_url: str, settings: WebComplySettings
 ) -> None:

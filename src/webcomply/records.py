@@ -360,6 +360,33 @@ class BannerSearch(BaseModel):
 	banner_unsure: BannerUnsure | None = None  # set: "no banner found" is not confirmed, a human checks the screenshot
 
 
+# What a banner's button or link does, read from its name with the EN / DE label lists (node 8a). save: confirms the
+# choices ticked in the banner; privacy: a link to the privacy or cookie policy.
+ButtonMeaning = Literal["reject", "save", "settings", "accept", "privacy", "other"]
+
+
+class LayerButton(BaseModel):
+	"""A button or link on the banner's first layer (node 8a)."""
+
+	role: str  # `button` or `link`
+	name: str  # its accessible name
+	meaning: ButtonMeaning
+	box: BoundingBox
+	on_screen: bool  # its middle is inside the viewport: seen without scrolling the page
+	frame_url: str | None = None  # the iframe it is in; None: the page itself
+
+
+class FirstLayer(BaseModel):
+	"""The banner's first layer before any click: its buttons and
+	links, and what each one does (node 8a)."""
+
+	measured_at: datetime  # UTC
+	# Chromium's accessibility tree of the page, or the accessibility snapshot of the banner's iframe; None: not read
+	read_from: Literal["page_tree", "iframe"] | None = None
+	buttons: list[LayerButton] = []  # those whose middle is inside the banner's box, in page order
+	error: str | None = None  # why the layer could not be read
+
+
 class ScanRecord(BaseModel):
 	"""The facts of one scan, written to `scan_record.json` and sealed
 	by node 13. Nodes 1–12 add their own fields; judgments (verdict,
@@ -375,6 +402,7 @@ class ScanRecord(BaseModel):
 	gate: GateResult | None = None
 	captcha: CaptchaStep | None = None  # set only when the gate said captcha (node 3)
 	banner: BannerSearch | None = None  # set only when the latest look passed the gate (node 5)
+	first_layer: FirstLayer | None = None  # set only when a banner was on the screen (node 8a)
 
 
 # The verdict on a scan (node 4, later node 15). Not a fact: it lives in `result.json`, outside the seal.

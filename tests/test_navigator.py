@@ -1,0 +1,190 @@
+from collections.abc import AsyncGenerator
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from playwright.async_api import Browser, Page
+
+from webcomply.banner_detector import search_for_banner
+from webcomply.config import WebComplySettings
+from webcomply.navigator import measure_first_layer, read_meaning
+from webcomply.records import BannerHit, BannerSearch, BoundingBox, VisionResult
+
+ONETRUST_BANNER = (
+	'<nav><a href="/shop">Shop</a> <a href="/settings">Einstellungen</a></nav>'
+	'<div id="onetrust-banner-sdk" style="position: fixed; bottom: 0; left: 0; right: 0; height: 120px">'
+	"<p>Wir verwenden Cookies.</p><button>Alle akzeptieren</button> <button>Alle ablehnen</button>"
+	' <button>Cookie-Einstellungen</button> <a href="/datenschutz">Datenschutzerklärung</a></div>'
+)
+
+
+@pytest.mark.parametrize(
+	("name", "meaning"),
+	[
+		("Alle ablehnen", "reject"),
+		("Reject all", "reject"),
+		("Decline", "reject"),
+		("Nur notwendige Cookies", "reject"),
+		("Nur notwendige akzeptieren", "reject"),  # an accept word, but the reject meaning wins
+		("Accept only necessary", "reject"),
+		("Necessary cookies only", "reject"),
+		("Ich lehne ab", "reject"),
+		("Weiter ohne Einwilligung", "reject"),
+		("Continue without accepting", "reject"),
+		("Don’t accept", "reject"),  # curly apostrophe
+		("Auswahl erlauben", "save"),  # Cookiebot: an accept word, but it confirms the boxes ticked
+		("Einstellungen speichern", "save"),
+		("Save my choices", "save"),
+		("Cookie-Einstellungen", "settings"),
+		("Manage options", "settings"),
+		("Klicken Sie hier, um mehr Auswahlmöglichkeiten anzuzeigen", "settings"),
+		("Datenschutz-Einstellungen", "settings"),  # a privacy word, but it opens the settings
+		("Alle akzeptieren", "accept"),
+		("Accept all cookies", "accept"),
+		("Alle zulassen", "accept"),
+		("Zustimmen und weiter", "accept"),
+		("Ich stimme zu", "accept"),
+		("OK", "accept"),
+		("Got it!", "accept"),
+		("Datenschutzerklärung", "privacy"),
+		("Privacy policy", "privacy"),
+		("Cookie-Richtlinie", "privacy"),
+		("Mehr Informationen", "other"),
+		("Schließen", "other"),
+		("Cookies", "other"),
+	],
+)
+def test_button_meaning_from_its_label(name: str, meaning: str) -> None:
+	assert read_meaning(name) == meaning
+
+
+@pytest.fixture
+async def page(browser: Browser) -> AsyncGenerator[Page]:
+	context = await browser.new_context(viewport={"width": 1366, "height": 768})
+	yield await context.new_page()
+	await context.close()
+
+
+@pytest.mark.browser
+async def test_first_layer_buttons_with_their_meaning(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
+	await page.set_content(ONETRUST_BANNER)
+	search = await search_for_banner(page, tmp_path, settings)
+	layer = await measure_first_layer(page, search)
+	assert layer is not None
+	assert layer.error is None
+	assert layer.read_from == "page_tree"
+	found = [(button.role, button.name, button.meaning) for button in layer.buttons]
+	assert found == [  # the page's own links outside the banner are left out
+		("button", "Alle akzeptieren", "accept"),
+		("button", "Alle ablehnen", "reject"),
+		("button", "Cookie-Einstellungen", "settings"),
+		("link", "Datenschutzerklärung", "privacy"),
+	]
+	assert all(button.on_screen and button.frame_url is None for button in layer.buttons)
+	assert layer.buttons[1].box.y >= 768 - 120
+
+
+@pytest.mark.browser
+async def test_button_below_the_window_is_not_on_the_screen(
+	page: Page, tmp_path: Path, settings: WebComplySettings
+) -> None:
+	await page.set_content(
+		'<div id="onetrust-banner-sdk" style="position: absolute; top: 0; left: 0; width: 600px; height: 1400px">'
+		"<p>Wir verwenden Cookies.</p><button>Alle akzeptieren</button>"
+		'<button style="position: absolute; top: 1200px">Alle ablehnen</button></div>'
+	)
+	search = await search_for_banner(page, tmp_path, settings)
+	layer = await measure_first_layer(page, search)
+	assert layer is not None
+	on_screen = {button.name: button.on_screen for button in layer.buttons}
+	assert on_screen == {"Alle akzeptieren": True, "Alle ablehnen": False}
+
+
+@pytest.mark.browser
+async def test_first_layer_inside_an_iframe(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
+	await page.set_content(
+		'<iframe style="position: fixed; bottom: 0; width: 600px; height: 200px; border: 0"'
+		' srcdoc="<p>Wir verwenden Cookies.</p><button>Akzeptieren</button><button>Ablehnen</button>'
+		"<a href='/privacy'>Datenschutz</a>\"></iframe>"
+	)
+	await page.wait_for_function("document.querySelector('iframe').contentDocument.body?.innerText")
+	search = await search_for_banner(page, tmp_path, settings)
+	layer = await measure_first_layer(page, search)
+	assert layer is not None
+	assert layer.error is None
+	assert layer.read_from == "iframe"
+	found = [(button.name, button.meaning) for button in layer.buttons]
+	assert found == [("Akzeptieren", "accept"), ("Ablehnen", "reject"), ("Datenschutz", "privacy")]
+	assert all(button.frame_url == "about:srcdoc" for button in layer.buttons)
+	assert layer.buttons[0].box.y >= 768 - 200  # a box on the page's screen, not inside the iframe
+
+
+@pytest.mark.browser
+async def test_first_layer_in_a_closed_shadow_root(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
+	await page.set_content(
+		'<div id="host" style="position: fixed; z-index: 10"></div>'
+		'<script>document.getElementById("host").attachShadow({ mode: "closed" }).innerHTML = `'
+		'<section aria-label="Cookie-Zustimmung" style="position: fixed; bottom: 0; left: 383px; width: 600px;'
+		' height: 200px">Wir verwenden Cookies. <button>Alle akzeptieren</button><button>Alle ablehnen</button>'
+		'<a href="#" aria-label="Klicken Sie hier, um mehr Auswahlmöglichkeiten anzuzeigen">Mehr</a></section>`;'
+		"</script>"
+	)
+	search = await search_for_banner(page, tmp_path, settings)
+	assert search.hit is not None
+	assert search.hit.found_by == "accessibility_tree"
+	layer = await measure_first_layer(page, search)
+	assert layer is not None
+	meanings = [button.meaning for button in layer.buttons]
+	assert meanings == ["accept", "reject", "settings"]
+
+
+@pytest.mark.browser
+async def test_banner_without_a_reject_label(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
+	await page.set_content(
+		'<div id="onetrust-banner-sdk" style="position: fixed; bottom: 0; width: 100%; height: 100px">'
+		"Wir verwenden Cookies. <button>OK</button> <button>Mehr Optionen</button></div>"
+	)
+	search = await search_for_banner(page, tmp_path, settings)
+	layer = await measure_first_layer(page, search)
+	assert layer is not None
+	assert [button.meaning for button in layer.buttons] == ["accept", "settings"]
+
+
+@pytest.mark.browser
+async def test_hidden_banner_is_not_measured(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
+	await page.set_content(
+		'<div id="onetrust-banner-sdk" style="display: none">Wir verwenden Cookies. <button>Ablehnen</button></div>'
+	)
+	search = await search_for_banner(page, tmp_path, settings)
+	assert search.hidden_banner is not None
+	assert await measure_first_layer(page, search) is None
+
+
+@pytest.mark.browser
+async def test_vision_hit_without_located_buttons_is_not_measured(page: Page) -> None:
+	await page.set_content("<p>A page</p>")
+	hit = BannerHit(
+		found_by="llm_vision",
+		method="vision",
+		element="seen on the screenshot",
+		bounding_box=BoundingBox(x=0, y=0, width=1366, height=768),
+		text="a cookie banner",
+	)
+	vision = VisionResult(model="test", prompt_hash="x", prompt="x")
+	search = BannerSearch(started_at=datetime.now(UTC), hit=hit, vision=vision)
+	layer = await measure_first_layer(page, search)
+	assert layer is not None
+	assert layer.buttons == []
+	assert layer.read_from is None
+	assert layer.error == "none of the buttons the vision check named was found in the page"
+
+
+@pytest.mark.browser
+async def test_page_gone_is_recorded_not_raised(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
+	await page.set_content(ONETRUST_BANNER)
+	search = await search_for_banner(page, tmp_path, settings)
+	await page.close()
+	layer = await measure_first_layer(page, search)
+	assert layer is not None
+	assert layer.error is not None
+	assert layer.buttons == []
