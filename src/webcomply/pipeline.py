@@ -8,6 +8,7 @@ from playwright.async_api import Browser, Page
 
 from webcomply.active_scan import current_scan_dir
 from webcomply.banner_detector import search_for_banner
+from webcomply.banner_dom import measure_banner_dom
 from webcomply.browser import BrowserSession
 from webcomply.config import ScannerSetup, WebComplySettings
 from webcomply.evidence import seal_scan_folder
@@ -91,8 +92,10 @@ async def handle_valid_page(session: BrowserSession, record: ScanRecord, setup: 
 	"""Nodes 5–12 on a page that passed the gate, while its session is
 	still open."""
 	await detect_banner(session.page, record, setup)
-	if record.banner is not None:
-		record.first_layer = await measure_first_layer(session.page, record.banner)
+	if record.banner is None:
+		return
+	record.first_layer, handles = await measure_first_layer(session.page, record.banner)
+	record.banner_dom = await measure_banner_dom(session.page, handles, record.scan_dir)
 
 
 async def detect_banner(page: Page, record: ScanRecord, setup: ScannerSetup) -> None:

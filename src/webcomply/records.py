@@ -387,6 +387,45 @@ class FirstLayer(BaseModel):
 	error: str | None = None  # why the layer could not be read
 
 
+class ControlStyle(BaseModel):
+	"""How a first-layer button or link is drawn, as the browser
+	computed it (node 10a). Colours are CSS strings, e.g.
+	`rgb(0, 0, 0)` or `rgba(0, 0, 0, 0.5)`."""
+
+	role: str  # `button` or `link`, as in `FirstLayer.buttons`
+	name: str  # its accessible name, as in `FirstLayer.buttons`
+	frame_url: str | None = None  # the iframe it is in; None: the page itself
+	tag: str  # e.g. `button`, `a`, `div`
+	text: str  # its visible text, which can differ from its accessible name
+	color: str  # the text colour
+	# its own background colour, or the first non-transparent one of a parent behind it; None: no element has one
+	# (the page's default, usually white)
+	background_color: str | None
+	background_from: str | None  # `self`, or the parent the colour came from, e.g. `div#onetrust-banner-sdk`
+	background_image: bool  # an image or gradient on the way there: the colour may not be what is seen
+	border_width: float  # of its widest side, in CSS pixels
+	border_style: str  # of that side, e.g. `solid`, `none`
+	border_color: str  # of that side
+	padding: list[float]  # top, right, bottom, left, in CSS pixels
+	font_size: float  # in CSS pixels
+	font_weight: str  # e.g. `400`, `700`
+	opacity: float  # its own opacity times every parent's
+	# the element at its middle is this control or inside it: nothing covers it in its own frame (False off the screen)
+	on_top: bool
+
+
+class BannerDom(BaseModel):
+	"""The banner's page code and how its first layer is drawn, read
+	before any click (node 10a)."""
+
+	measured_at: datetime  # UTC
+	html_file: str | None = None  # the banner's HTML, e.g. `banner.html.txt`; None: its element was not found
+	opacity: float | None = None  # the banner element's opacity times every parent's
+	controls: list[ControlStyle] = []  # one per first-layer button found again, in the first layer's order
+	missing: list[str] = []  # names of first-layer buttons that were gone when measured
+	error: str | None = None  # why nothing could be measured
+
+
 class ScanRecord(BaseModel):
 	"""The facts of one scan, written to `scan_record.json` and sealed
 	by node 13. Nodes 1–12 add their own fields; judgments (verdict,
@@ -403,6 +442,7 @@ class ScanRecord(BaseModel):
 	captcha: CaptchaStep | None = None  # set only when the gate said captcha (node 3)
 	banner: BannerSearch | None = None  # set only when the latest look passed the gate (node 5)
 	first_layer: FirstLayer | None = None  # set only when a banner was on the screen (node 8a)
+	banner_dom: BannerDom | None = None  # set only when the first layer was read (node 10a)
 
 
 # The verdict on a scan (node 4, later node 15). Not a fact: it lives in `result.json`, outside the seal.

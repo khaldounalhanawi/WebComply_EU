@@ -69,7 +69,7 @@ async def page(browser: Browser) -> AsyncGenerator[Page]:
 async def test_first_layer_buttons_with_their_meaning(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
 	await page.set_content(ONETRUST_BANNER)
 	search = await search_for_banner(page, tmp_path, settings)
-	layer = await measure_first_layer(page, search)
+	layer, _ = await measure_first_layer(page, search)
 	assert layer is not None
 	assert layer.error is None
 	assert layer.read_from == "page_tree"
@@ -94,7 +94,7 @@ async def test_button_below_the_window_is_not_on_the_screen(
 		'<button style="position: absolute; top: 1200px">Alle ablehnen</button></div>'
 	)
 	search = await search_for_banner(page, tmp_path, settings)
-	layer = await measure_first_layer(page, search)
+	layer, _ = await measure_first_layer(page, search)
 	assert layer is not None
 	on_screen = {button.name: button.on_screen for button in layer.buttons}
 	assert on_screen == {"Alle akzeptieren": True, "Alle ablehnen": False}
@@ -109,7 +109,7 @@ async def test_first_layer_inside_an_iframe(page: Page, tmp_path: Path, settings
 	)
 	await page.wait_for_function("document.querySelector('iframe').contentDocument.body?.innerText")
 	search = await search_for_banner(page, tmp_path, settings)
-	layer = await measure_first_layer(page, search)
+	layer, _ = await measure_first_layer(page, search)
 	assert layer is not None
 	assert layer.error is None
 	assert layer.read_from == "iframe"
@@ -132,7 +132,7 @@ async def test_first_layer_in_a_closed_shadow_root(page: Page, tmp_path: Path, s
 	search = await search_for_banner(page, tmp_path, settings)
 	assert search.hit is not None
 	assert search.hit.found_by == "accessibility_tree"
-	layer = await measure_first_layer(page, search)
+	layer, _ = await measure_first_layer(page, search)
 	assert layer is not None
 	meanings = [button.meaning for button in layer.buttons]
 	assert meanings == ["accept", "reject", "settings"]
@@ -145,7 +145,7 @@ async def test_banner_without_a_reject_label(page: Page, tmp_path: Path, setting
 		"Wir verwenden Cookies. <button>OK</button> <button>Mehr Optionen</button></div>"
 	)
 	search = await search_for_banner(page, tmp_path, settings)
-	layer = await measure_first_layer(page, search)
+	layer, _ = await measure_first_layer(page, search)
 	assert layer is not None
 	assert [button.meaning for button in layer.buttons] == ["accept", "settings"]
 
@@ -157,7 +157,7 @@ async def test_hidden_banner_is_not_measured(page: Page, tmp_path: Path, setting
 	)
 	search = await search_for_banner(page, tmp_path, settings)
 	assert search.hidden_banner is not None
-	assert await measure_first_layer(page, search) is None
+	assert await measure_first_layer(page, search) == (None, None)
 
 
 @pytest.mark.browser
@@ -172,7 +172,7 @@ async def test_vision_hit_without_located_buttons_is_not_measured(page: Page) ->
 	)
 	vision = VisionResult(model="test", prompt_hash="x", prompt="x")
 	search = BannerSearch(started_at=datetime.now(UTC), hit=hit, vision=vision)
-	layer = await measure_first_layer(page, search)
+	layer, _ = await measure_first_layer(page, search)
 	assert layer is not None
 	assert layer.buttons == []
 	assert layer.read_from is None
@@ -184,7 +184,7 @@ async def test_page_gone_is_recorded_not_raised(page: Page, tmp_path: Path, sett
 	await page.set_content(ONETRUST_BANNER)
 	search = await search_for_banner(page, tmp_path, settings)
 	await page.close()
-	layer = await measure_first_layer(page, search)
+	layer, _ = await measure_first_layer(page, search)
 	assert layer is not None
 	assert layer.error is not None
 	assert layer.buttons == []

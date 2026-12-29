@@ -1,4 +1,5 @@
-# The JavaScript the banner search runs in the page (`banner_detector.py`). Each script only reads the page.
+# The JavaScript the banner search (`banner_detector.py`) and the DOM measurement (`banner_dom.py`) run in the page.
+# Each script only reads the page.
 
 # Shared by every script below. On the screen = rendered, not hidden, not transparent, has a size, inside the viewport;
 # otherwise the reason it is not (`HiddenReason`, for N2).
@@ -62,7 +63,39 @@ KEYWORD_SEARCH_JS = (
 	visit(document);
 	if (found.length === 0 && args.wholeDocument && document.body && isBanner(document.body)) found.push(document.body);
 	const inner = found.filter((element) => !found.some((other) => other !== element && element.contains(other)));
-	return inner.length ? describe(inner[0], args.textChars) : null;
+	if (inner.length === 0) return null;
+	// a floating element over (almost) the whole screen is a backdrop, e.g. a full-screen dialog: the banner is the
+	// part inside it that holds the cookie words and the consent answer
+	const coversScreen = (element) => {
+		const box = element.getBoundingClientRect();
+		return box.width * box.height >= 0.9 * window.innerWidth * window.innerHeight;
+	};
+	// then, out of a backdrop, through wrappers that draw nothing themselves (no background, border or shadow), into
+	// the only child that holds all their text: the banner is the first box that is drawn
+	const childrenOf = (element) => [...(element.shadowRoot ? element.shadowRoot.children : []), ...element.children];
+	const isClear = (color) => color === "transparent" || (color.startsWith("rgba(") && color.endsWith(", 0)"));
+	const isDrawn = (element) => {
+		const style = getComputedStyle(element);
+		const border = ["top", "right", "bottom", "left"].some((side) =>
+			parseFloat(style.getPropertyValue(`border-${side}-width`)) > 0
+			&& style.getPropertyValue(`border-${side}-style`) !== "none"
+			&& !isClear(style.getPropertyValue(`border-${side}-color`)));
+		const painted = style.backgroundImage !== "none" || style.boxShadow !== "none";
+		return !isClear(style.backgroundColor) || border || painted;
+	};
+	let banner = inner[0];
+	while (coversScreen(banner)) {
+		const inside = childrenOf(banner).find(isBanner);
+		if (!inside) break;
+		banner = inside;
+	}
+	while (banner !== inner[0] && !isDrawn(banner)) {
+		const text = textOf(banner).trim();
+		const inside = childrenOf(banner).find((child) => textOf(child).trim() === text);
+		if (!inside) break;
+		banner = inside;
+	}
+	return describe(banner, args.textChars);
 }"""
 )
 
@@ -210,6 +243,85 @@ CMP_RULES_JS = (
 		} catch (error) {
 			// a selector or pattern this browser can't read: the rule does not count
 		}
+	}
+	return null;
+}"""
+)
+
+
+# Shared by the DOM measurement's scripts: the parent of an element, across a shadow root's boundary (a closed one
+# too: the code runs on a node inside it), and an element's opacity with every parent's multiplied in.
+PARENTS_JS = """
+	const parentOf = (node) => node.parentElement || node.getRootNode().host || null;
+	const seenOpacity = (element) => {
+		let opacity = 1;
+		for (let node = element; node !== null; node = parentOf(node)) {
+			opacity *= parseFloat(getComputedStyle(node).opacity);
+		}
+		return opacity;
+	};
+"""
+
+# The computed styles of one banner button or link (node 10a). Its background is its own colour, or the first
+# non-transparent colour of a parent behind it; null when none has one (the page's default, usually white).
+MEASURE_CONTROL_JS = (
+	"(element) => {"
+	+ PARENTS_JS
+	+ """
+	const isClear = (color) => color === "transparent" || (color.startsWith("rgba(") && color.endsWith(", 0)"));
+	const style = getComputedStyle(element);
+	let background = null;
+	let backgroundFrom = null;
+	let backgroundImage = false;
+	for (let node = element; node !== null && background === null; node = parentOf(node)) {
+		const nodeStyle = getComputedStyle(node);
+		backgroundImage = backgroundImage || nodeStyle.backgroundImage !== "none";
+		if (!isClear(nodeStyle.backgroundColor)) {
+			background = nodeStyle.backgroundColor;
+			backgroundFrom = node === element ? "self" : node.tagName.toLowerCase() + (node.id ? `#${node.id}` : "");
+		}
+	}
+	const sides = ["top", "right", "bottom", "left"];
+	const widest = sides.reduce((best, side) => {
+		const width = parseFloat(style.getPropertyValue(`border-${side}-width`));
+		return width > best.width ? { side, width } : best;
+	}, { side: "top", width: 0 });
+	const box = element.getBoundingClientRect();
+	const root = element.getRootNode();
+	const top = root.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+	return {
+		tag: element.tagName.toLowerCase(),
+		text: (element.innerText || "").trim().slice(0, 200),
+		color: style.color,
+		background_color: background,
+		background_from: backgroundFrom,
+		background_image: backgroundImage,
+		border_width: widest.width,
+		border_style: style.getPropertyValue(`border-${widest.side}-style`),
+		border_color: style.getPropertyValue(`border-${widest.side}-color`),
+		padding: sides.map((side) => parseFloat(style.getPropertyValue(`padding-${side}`))),
+		font_size: parseFloat(style.fontSize),
+		font_weight: style.fontWeight,
+		opacity: seenOpacity(element),
+		on_top: top !== null && (top === element || element.contains(top)),
+	};
+}"""
+)
+
+# From a banner button up to the banner: the nearest parent whose box is the banner's (within 2 px); its HTML and
+# opacity. `box` null: the element itself. Null when no parent matches.
+FIND_BANNER_JS = (
+	"(element, box) => {"
+	+ PARENTS_JS
+	+ """
+	const matches = (node) => {
+		if (box === null) return true;
+		const rect = node.getBoundingClientRect();
+		return Math.abs(rect.x - box.x) <= 2 && Math.abs(rect.y - box.y) <= 2
+			&& Math.abs(rect.width - box.width) <= 2 && Math.abs(rect.height - box.height) <= 2;
+	};
+	for (let node = element; node !== null; node = parentOf(node)) {
+		if (matches(node)) return { html: node.outerHTML, opacity: seenOpacity(node) };
 	}
 	return null;
 }"""

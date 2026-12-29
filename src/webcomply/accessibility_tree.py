@@ -66,21 +66,20 @@ async def read_box(cdp: CDPSession, backend_id: int | None) -> BoundingBox | Non
 	return BoundingBox(x=min(quad[0::2]), y=min(quad[1::2]), width=model["width"], height=model["height"])
 
 
-async def read_element(cdp: CDPSession, backend_id: int | None, text_chars: int) -> dict[str, Any] | None:
-	"""The banner search's own reading of a DOM node
-	(`READ_ELEMENT_JS`: box, text, why it is not on the screen), also
-	for one inside a closed shadow root, so a tree hit is judged on
-	screen like every other hit. None when the node is gone or not an
-	element."""
+async def run_on_node(cdp: CDPSession, backend_id: int | None, script: str, *args: Any) -> Any:
+	"""Run `script` with a DOM node as its first argument and `args`
+	after it, also for a node inside a closed shadow root; its answer,
+	or None when the node is gone or not an element."""
 	if backend_id is None:
 		return None
 	try:
 		node = await cdp.send("DOM.resolveNode", {"backendNodeId": backend_id})
 		object_id = node["object"]["objectId"]
+		values = [{"value": arg} for arg in args]
 		call = {
 			"objectId": object_id,
-			"functionDeclaration": READ_ELEMENT_JS,
-			"arguments": [{"objectId": object_id}, {"value": text_chars}],
+			"functionDeclaration": script,
+			"arguments": [{"objectId": object_id}, *values],
 			"returnByValue": True,
 		}
 		answer = await cdp.send("Runtime.callFunctionOn", call)
@@ -89,18 +88,27 @@ async def read_element(cdp: CDPSession, backend_id: int | None, text_chars: int)
 	return answer["result"].get("value")
 
 
-async def list_controls(cdp: CDPSession) -> list[BannerButton]:
+async def read_element(cdp: CDPSession, backend_id: int | None, text_chars: int) -> dict[str, Any] | None:
+	"""The banner search's own reading of a DOM node
+	(`READ_ELEMENT_JS`: box, text, why it is not on the screen), also
+	for one inside a closed shadow root, so a tree hit is judged on
+	screen like every other hit. None when the node is gone or not an
+	element."""
+	return await run_on_node(cdp, backend_id, READ_ELEMENT_JS, text_chars)
+
+
+async def list_controls(cdp: CDPSession) -> list[tuple[BannerButton, int]]:
 	"""Every named button and link of the main page that has a box,
-	from Chromium's accessibility tree (closed shadow roots included),
-	in the tree's order."""
+	each with its DOM node's backend ID, from Chromium's accessibility
+	tree (closed shadow roots included), in the tree's order."""
 	nodes = await read_tree(cdp)
 	controls = []
 	for node in nodes.values():
-		if node.role not in CONTROL_ROLES or node.ignored or not node.name:
+		if node.role not in CONTROL_ROLES or node.ignored or not node.name or node.backend_id is None:
 			continue
 		box = await read_box(cdp, node.backend_id)
 		if box is not None:
-			controls.append(BannerButton(role=node.role, name=node.name, box=box))
+			controls.append((BannerButton(role=node.role, name=node.name, box=box), node.backend_id))
 	return controls
 
 

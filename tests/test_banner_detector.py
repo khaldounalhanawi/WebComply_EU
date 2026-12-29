@@ -65,6 +65,33 @@ async def test_innermost_floating_element_is_the_banner(
 	assert search.hit.element == "div.cookie-bar"  # not the full-page wrapper around it
 
 
+# Like Upwork's (Transcend): a full-screen dialog over the page, a transparent full-width strip and a transparent
+# wrapper inside it, and the banner itself, the first box with a background (one that ends in ", 0)" like a clear
+# rgba colour), which does not float on its own.
+OVERLAY_BANNER = (
+	'<main><h1>Shop</h1><nav><a href="/login">Log in</a></nav></main>'
+	'<dialog open class="banner__overlay" style="position: fixed; inset: 0; width: 100vw; height: 100vh;'
+	" max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: transparent; display: flex;"
+	' flex-direction: column; justify-content: flex-end">'
+	'<div class="padded" style="width: 100%; display: flex; justify-content: center; padding: 16px 0;'
+	' box-sizing: border-box">'
+	'<div class="padded-content" style="width: 900px">'
+	'<div class="banner__container" style="height: 270px; background: rgb(0, 80, 0); border: 1px solid transparent;'
+	' box-sizing: border-box"><h2>Data Collection Preferences</h2><p>We use cookies.</p>'
+	"<button>Accept All</button><button>Reject All</button></div></div></div>"
+	'<div class="locale-picker"></div></dialog>'
+)
+
+
+async def test_full_screen_overlay_is_not_the_banner(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
+	await page.set_content(OVERLAY_BANNER)
+	search = await search_for_banner(page, tmp_path, settings)
+	assert search.hit is not None
+	assert search.hit.element == "div.banner__container"  # the box inside, not the overlay over the whole screen
+	box = search.hit.bounding_box
+	assert (box.x, box.y, box.width, box.height) == (233, 482, 900, 270)  # not the transparent strip around it
+
+
 async def test_banner_in_an_open_shadow_root(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
 	await page.set_content(
 		'<div id="host"></div><script>document.getElementById("host").attachShadow({ mode: "open" }).innerHTML ='
