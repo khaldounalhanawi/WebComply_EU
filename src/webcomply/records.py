@@ -447,6 +447,35 @@ class NetworkSnapshot(BaseModel):
 	error: str | None = None  # why the snapshot is incomplete
 
 
+class NavAction(BaseModel):
+	"""One action of the navigator on the page (node 9)."""
+
+	action: Literal["click"]
+	target: str  # the button's accessible name, as in `FirstLayer.buttons`
+	meaning: ButtonMeaning
+	# coordinates: a mouse click at the middle of the button's DOM node in the page, after scrolling it into view;
+	# locator: Playwright's click on the locator 8a found the button in its iframe with (role and exact name)
+	method: Literal["coordinates", "locator"]
+	point: tuple[float, float] | None = None  # where the mouse clicked, for `coordinates`
+	at: datetime  # UTC, right before the click
+	clicked: bool  # the click was made; whether it closed the banner is `ActionLog.banner_closed`
+	error: str | None = None  # why it was not made
+
+
+class ActionLog(BaseModel):
+	"""What the navigator did on the first layer and whether the
+	reject click closed the banner (nodes 8b, 9). Whether the site
+	respected the reject is C5's judgment."""
+
+	actions: list[NavAction] = []  # in the order made
+	banner_closed: bool | None = None  # None: no click made
+	checked_at: datetime | None = None  # UTC: when the banner was seen closed, or when the wait for it ended
+	clicks_to_reject: int | None = None  # clicks until the banner closed; None: it did not close
+	clicks_to_accept: int | None = None  # counted, not clicked: 1 when accept is on the first layer; None: it isn't
+	screenshot_file: str | None = None  # the screen after the click
+	error: str | None = None  # why no click was made, or why the log is incomplete
+
+
 class ScanRecord(BaseModel):
 	"""The facts of one scan, written to `scan_record.json` and sealed
 	by node 13. Nodes 1–12 add their own fields; judgments (verdict,
@@ -465,6 +494,7 @@ class ScanRecord(BaseModel):
 	first_layer: FirstLayer | None = None  # set only when a banner was on the screen (node 8a)
 	banner_dom: BannerDom | None = None  # set only when the first layer was read (node 10a)
 	snapshots: list[NetworkSnapshot] = []  # in the order taken (node 11); none without a first layer to click on
+	action_log: ActionLog | None = None  # set only when the first layer was read (nodes 8b, 9)
 
 
 # The verdict on a scan (node 4, later node 15). Not a fact: it lives in `result.json`, outside the seal.

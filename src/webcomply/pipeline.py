@@ -10,6 +10,7 @@ from webcomply.active_scan import current_scan_dir
 from webcomply.banner_detector import search_for_banner
 from webcomply.banner_dom import measure_banner_dom
 from webcomply.browser import BrowserSession
+from webcomply.clicker import click_reject
 from webcomply.config import ScannerSetup, WebComplySettings
 from webcomply.evidence import seal_scan_folder
 from webcomply.gate import run_gate
@@ -27,7 +28,7 @@ from webcomply.human_captcha import (
 from webcomply.inconclusive import build_inconclusive
 from webcomply.loader import load_site, log_first_look
 from webcomply.navigator import measure_first_layer
-from webcomply.records import FirstLook, GateResult, LlmStepUsage, ScanRecord
+from webcomply.records import BannerSearch, FirstLook, GateResult, LlmStepUsage, ScanRecord
 from webcomply.run_index import RejectedLine, RunIndex, add_aborted_site, add_site, end_run, start_run
 from webcomply.snapshot import log_snapshot, take_network_snapshot, take_snapshot
 from webcomply.urls import find_site_domain
@@ -90,12 +91,12 @@ async def look_at_site(browser: Browser, record: ScanRecord, setup: ScannerSetup
 
 
 async def handle_valid_page(session: BrowserSession, record: ScanRecord, setup: ScannerSetup) -> None:
-	"""Nodes 5–12 on a page that passed the gate, while its session is
-	still open."""
-	banner_node = await detect_banner(session.page, record, setup)
-	if record.banner is None:
+	"""Nodes 5–12, up to the reject click (8b), on a page that passed
+	the gate, while its session is still open."""
+	if record.first_look is None:
 		return
-	record.first_layer, handles = await measure_first_layer(session.page, record.banner, banner_node)
+	record.banner, banner_node_id = await detect_banner(session.page, record.first_look, record.scan_dir, setup)
+	record.first_layer, handles = await measure_first_layer(session.page, record.banner, banner_node_id)
 	record.banner_dom = await measure_banner_dom(session.page, handles, record.scan_dir)
 	if handles is None:
 		return
@@ -105,23 +106,23 @@ async def handle_valid_page(session: BrowserSession, record: ScanRecord, setup: 
 		session, "before_click", site, record.scan_dir, BEFORE_CLICK_SCREENSHOT, timeout_s
 	)
 	record.snapshots.append(before_click)
+	record.action_log = await click_reject(session.page, handles, record.scan_dir, timeout_s)
 
 
-async def detect_banner(page: Page, record: ScanRecord, setup: ScannerSetup) -> int | None:
+async def detect_banner(
+	page: Page, first_look: FirstLook, scan_dir: Path, setup: ScannerSetup
+) -> tuple[BannerSearch, int | None]:
 	"""Nodes 5–7: search for the banner, then run the vision check
 	(node 7) if the search found nothing and did not stop on an
-	error. Returns the banner's DOM node in the page, if the search
-	found it there."""
-	if record.first_look is None:
-		return None
+	error. Returns the search and the backend ID of the banner's DOM
+	node, when the search found it in the page (None in an iframe, for
+	a vision hit or no banner)."""
 	settings = setup.settings
-	record.banner, banner_node = await search_for_banner(page, record.scan_dir, settings, setup.cmp_rules)
-	if record.banner.hit is not None or record.banner.error is not None:
-		return banner_node
-	await run_vision_check(
-		page, record.banner, record.scan_dir, record.first_look, setup.vision_agent, settings.timeout_s
-	)
-	return None
+	search, banner_node_id = await search_for_banner(page, scan_dir, settings, setup.cmp_rules)
+	if search.hit is not None or search.error is not None:
+		return search, banner_node_id
+	await run_vision_check(page, search, scan_dir, first_look, setup.vision_agent, settings.timeout_s)
+	return search, None
 
 
 def note_look(look: FirstLook, scan_dir: Path, files: PageFiles) -> None:

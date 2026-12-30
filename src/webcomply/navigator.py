@@ -45,7 +45,7 @@ class LayerHandles:
 	frame: Frame
 	frame_url: str | None  # None: the page itself
 	banner_box: BoundingBox
-	banner_node: int | None  # backend ID of the banner's DOM node in the page; None in an iframe or for a vision hit
+	banner_node_id: int | None  # backend ID of the banner's DOM node in the page; None in an iframe or for a vision hit
 	buttons: list[ButtonHandle]  # in the order of `FirstLayer.buttons`
 
 
@@ -158,7 +158,7 @@ def find_banner_frame(page: Page, hit: BannerHit, vision: VisionResult | None) -
 
 
 async def list_page_controls(
-	page: Page, banner_node: int | None, banner_box: BoundingBox
+	page: Page, banner_node_id: int | None, banner_box: BoundingBox
 ) -> list[tuple[BannerButton, int]]:
 	"""The page's named buttons and links inside the banner, with
 	their DOM nodes: those inside the banner's DOM node (closed shadow
@@ -167,7 +167,7 @@ async def list_page_controls(
 	cdp = await page.context.new_cdp_session(page)
 	try:
 		controls = await list_controls(cdp)
-		inside = await list_descendants(cdp, banner_node) if banner_node is not None else None
+		inside = await list_descendants(cdp, banner_node_id) if banner_node_id is not None else None
 	finally:
 		await cdp.detach()
 	if inside is None:
@@ -176,7 +176,7 @@ async def list_page_controls(
 
 
 async def read_layer(
-	page: Page, hit: BannerHit, vision: VisionResult | None, banner_node: int | None
+	page: Page, hit: BannerHit, vision: VisionResult | None, banner_node_id: int | None
 ) -> tuple[FirstLayer, LayerHandles | None]:
 	"""The banner's first layer: its controls from the page's
 	accessibility tree, or every control of the banner's iframe; with
@@ -190,7 +190,7 @@ async def read_layer(
 		return FirstLayer(measured_at=measured_at, error=f"the banner's iframe is gone: {frame_url}"), None
 
 	if frame == page.main_frame:
-		controls = await list_page_controls(page, banner_node, hit.bounding_box)
+		controls = await list_page_controls(page, banner_node_id, hit.bounding_box)
 		read_from = "page_tree"
 	else:
 		controls = await list_frame_controls(frame)
@@ -201,17 +201,17 @@ async def read_layer(
 	buttons = place_buttons(controls, viewport, frame_url)
 	layer = FirstLayer(measured_at=measured_at, read_from=read_from, buttons=[handle.button for handle in buttons])
 	handles = LayerHandles(
-		frame=frame, frame_url=frame_url, banner_box=hit.bounding_box, banner_node=banner_node, buttons=buttons
+		frame=frame, frame_url=frame_url, banner_box=hit.bounding_box, banner_node_id=banner_node_id, buttons=buttons
 	)
 
 	return layer, handles
 
 
 async def measure_first_layer(
-	page: Page, search: BannerSearch, banner_node: int | None
+	page: Page, search: BannerSearch, banner_node_id: int | None
 ) -> tuple[FirstLayer | None, LayerHandles | None]:
 	"""Node 8a: the buttons and links inside the banner on the screen
-	(`banner_node`: its DOM node in the page, from the search), with
+	(`banner_node_id`: its DOM node in the page, from the search), with
 	what each one does, before any click; with the live references to
 	them for 10a and 8b (None when the layer could not be read). Both
 	None when no banner is on the screen."""
@@ -228,7 +228,7 @@ async def measure_first_layer(
 		)
 	else:
 		try:
-			layer, handles = await read_layer(page, hit, search.vision, banner_node)
+			layer, handles = await read_layer(page, hit, search.vision, banner_node_id)
 		except PlaywrightError as error:
 			layer = FirstLayer(measured_at=datetime.now(UTC), error=error.message)
 

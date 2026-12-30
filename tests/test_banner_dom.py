@@ -37,8 +37,8 @@ async def measure(page: Page, html: str, tmp_path: Path, settings: WebComplySett
 	"""Search the banner on `html`, read its first layer, then
 	measure it."""
 	await page.set_content(html)
-	search, banner_node = await search_for_banner(page, tmp_path, settings)
-	_, handles = await measure_first_layer(page, search, banner_node)
+	search, banner_node_id = await search_for_banner(page, tmp_path, settings)
+	_, handles = await measure_first_layer(page, search, banner_node_id)
 	dom = await measure_banner_dom(page, handles, tmp_path)
 	assert dom is not None
 	return dom
@@ -153,8 +153,8 @@ async def test_banner_in_an_iframe(page: Page, tmp_path: Path, settings: WebComp
 		'<button>Ablehnen</button>"></iframe>'
 	)
 	await page.wait_for_function("document.querySelector('iframe').contentDocument.body?.innerText")
-	search, banner_node = await search_for_banner(page, tmp_path, settings)
-	_, handles = await measure_first_layer(page, search, banner_node)
+	search, banner_node_id = await search_for_banner(page, tmp_path, settings)
+	_, handles = await measure_first_layer(page, search, banner_node_id)
 	dom = await measure_banner_dom(page, handles, tmp_path)
 	assert dom is not None
 	assert dom.error is None
@@ -168,8 +168,8 @@ async def test_banner_in_an_iframe(page: Page, tmp_path: Path, settings: WebComp
 
 async def test_button_gone_before_measuring_is_missing(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
 	await page.set_content(STYLED_BANNER)
-	search, banner_node = await search_for_banner(page, tmp_path, settings)
-	_, handles = await measure_first_layer(page, search, banner_node)
+	search, banner_node_id = await search_for_banner(page, tmp_path, settings)
+	_, handles = await measure_first_layer(page, search, banner_node_id)
 	await page.evaluate("document.querySelectorAll('button')[2].remove()")
 	dom = await measure_banner_dom(page, handles, tmp_path)
 	assert dom is not None
@@ -185,7 +185,7 @@ async def test_measures_the_elements_8a_found(
 	page: Page, tmp_path: Path, settings: WebComplySettings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
 	await page.set_content(STYLED_BANNER)
-	search, banner_node = await search_for_banner(page, tmp_path, settings)
+	search, banner_node_id = await search_for_banner(page, tmp_path, settings)
 	tree_reads = []
 	read_tree = accessibility_tree.read_tree
 
@@ -194,7 +194,7 @@ async def test_measures_the_elements_8a_found(
 		return await read_tree(cdp)
 
 	monkeypatch.setattr(accessibility_tree, "read_tree", count_reads)
-	_, handles = await measure_first_layer(page, search, banner_node)
+	_, handles = await measure_first_layer(page, search, banner_node_id)
 	# a new name would hide the button from a second search by role and name; the handed-over node still reaches it
 	await page.evaluate("document.querySelectorAll('button')[1].setAttribute('aria-label', 'Something else')")
 	dom = await measure_banner_dom(page, handles, tmp_path)
@@ -207,8 +207,8 @@ async def test_measures_the_elements_8a_found(
 
 async def test_page_gone_is_recorded_not_raised(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
 	await page.set_content(STYLED_BANNER)
-	search, banner_node = await search_for_banner(page, tmp_path, settings)
-	_, handles = await measure_first_layer(page, search, banner_node)
+	search, banner_node_id = await search_for_banner(page, tmp_path, settings)
+	_, handles = await measure_first_layer(page, search, banner_node_id)
 	await page.close()
 	dom = await measure_banner_dom(page, handles, tmp_path)
 	assert dom is not None
@@ -218,9 +218,9 @@ async def test_page_gone_is_recorded_not_raised(page: Page, tmp_path: Path, sett
 
 async def test_banner_html_found_after_it_changed_size(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
 	await page.set_content(STYLED_BANNER)
-	search, banner_node = await search_for_banner(page, tmp_path, settings)
+	search, banner_node_id = await search_for_banner(page, tmp_path, settings)
 	await page.evaluate("document.getElementById('onetrust-banner-sdk').style.height = '200px'")
-	_, handles = await measure_first_layer(page, search, banner_node)
+	_, handles = await measure_first_layer(page, search, banner_node_id)
 	dom = await measure_banner_dom(page, handles, tmp_path)
 	assert dom is not None
 	assert dom.html_file is not None

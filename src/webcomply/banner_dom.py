@@ -44,8 +44,8 @@ async def read_page_dom(page: Page, handles: LayerHandles, measured_at: datetime
 	cdp = await page.context.new_cdp_session(page)
 	try:
 		measured = await measure_page_controls(cdp, handles.buttons)
-		if handles.banner_node is not None:
-			banner = await run_on_node(cdp, handles.banner_node, FIND_BANNER_JS, None)
+		if handles.banner_node_id is not None:
+			banner = await run_on_node(cdp, handles.banner_node_id, FIND_BANNER_JS, None)
 		else:
 			first_id = measured[0][0] if measured else None
 			banner = await run_on_node(cdp, first_id, FIND_BANNER_JS, handles.banner_box.model_dump())
