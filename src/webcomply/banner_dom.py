@@ -38,13 +38,17 @@ async def measure_page_controls(cdp: CDPSession, buttons: list[ButtonHandle]) ->
 
 async def read_page_dom(page: Page, handles: LayerHandles, measured_at: datetime) -> tuple[BannerDom, str | None]:
 	"""The styles of a banner in the page (closed shadow roots too),
-	with the banner's HTML: the nearest parent of its first button
-	still there whose box is the banner's."""
+	with the banner's HTML: its DOM node from the search, or without
+	one (a vision hit) the nearest parent of its first button still
+	there whose box is the banner's."""
 	cdp = await page.context.new_cdp_session(page)
 	try:
 		measured = await measure_page_controls(cdp, handles.buttons)
-		first_id = measured[0][0] if measured else None
-		banner = await run_on_node(cdp, first_id, FIND_BANNER_JS, handles.banner_box.model_dump())
+		if handles.banner_node is not None:
+			banner = await run_on_node(cdp, handles.banner_node, FIND_BANNER_JS, None)
+		else:
+			first_id = measured[0][0] if measured else None
+			banner = await run_on_node(cdp, first_id, FIND_BANNER_JS, handles.banner_box.model_dump())
 	finally:
 		await cdp.detach()
 	controls = [style for _, style in measured]

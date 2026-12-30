@@ -56,7 +56,7 @@ async def page(browser: Browser) -> AsyncGenerator[Page]:
 
 
 async def search_then_ask(page: Page, scan_dir: Path, settings: WebComplySettings, agent: VisionAgent | None):
-	search = await search_for_banner(page, scan_dir, settings)
+	search, _ = await search_for_banner(page, scan_dir, settings)
 	await run_vision_check(page, search, scan_dir, make_first_look(), agent, settings.timeout_s)
 	return search
 

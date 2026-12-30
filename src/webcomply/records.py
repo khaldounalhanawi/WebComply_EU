@@ -230,6 +230,7 @@ class BannerButton(BaseModel):
 	role: str  # `button` or `link`
 	name: str  # its accessible name, which can differ from its text (a longer `aria-label`)
 	box: BoundingBox
+	text: str = ""  # the text it shows; empty for an icon
 
 
 class BannerHit(BaseModel):
@@ -373,7 +374,8 @@ class LayerButton(BaseModel):
 
 	role: str  # `button` or `link`
 	name: str  # its accessible name
-	meaning: ButtonMeaning
+	text: str = ""  # the text it shows; empty for an icon
+	meaning: ButtonMeaning  # from its text, else from its name
 	box: BoundingBox
 	on_screen: bool  # its middle is inside the viewport: seen without scrolling the page
 	frame_url: str | None = None  # the iframe it is in; None: the page itself

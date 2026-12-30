@@ -1,3 +1,4 @@
+import json
 import re
 from dataclasses import dataclass
 from typing import Any, NamedTuple
@@ -12,6 +13,9 @@ from webcomply.records import BannerButton, BoundingBox
 TOPIC = re.compile(TOPIC_WORDS, re.IGNORECASE)
 ANSWER = re.compile(ANSWER_WORDS, re.IGNORECASE)
 CONTROL_ROLES = ("button", "link")
+BUTTON_TEXT_CHARS = 200
+SEARCH_GROUP = "webcomply-search"
+WITHOUT_NODE_JS = "function () { const { node, ...rest } = this; return rest; }"
 
 
 class TreeNode(NamedTuple):
@@ -32,6 +36,7 @@ class ConsentBlock(NamedTuple):
 	text: str
 	box: BoundingBox
 	buttons: list[BannerButton]
+	backend_id: int | None  # its DOM node
 
 
 async def read_tree(cdp: CDPSession) -> dict[str, TreeNode]:
@@ -97,18 +102,74 @@ async def read_element(cdp: CDPSession, backend_id: int | None, text_chars: int)
 	return await run_on_node(cdp, backend_id, READ_ELEMENT_JS, text_chars)
 
 
+async def evaluate_on_page(
+	cdp: CDPSession, script: str, args: dict[str, Any]
+) -> tuple[dict[str, Any] | None, int | None]:
+	"""Run a search script on the main page; what it read about the
+	element it found (its `node` taken out), and that element's
+	backend ID. Both None when it found nothing."""
+	expression = f"({script})({json.dumps(args)})"
+	try:
+		answer = await cdp.send("Runtime.evaluate", {"expression": expression, "objectGroup": SEARCH_GROUP})
+		if "exceptionDetails" in answer:
+			raise PlaywrightError(answer["exceptionDetails"].get("text", "the search script failed"))
+		object_id = answer["result"].get("objectId")
+		if object_id is None:
+			return None, None
+		read = {"objectId": object_id, "functionDeclaration": WITHOUT_NODE_JS, "returnByValue": True}
+		found = await cdp.send("Runtime.callFunctionOn", read)
+		pick = {"objectId": object_id, "functionDeclaration": "function () { return this.node; }"}
+		node = await cdp.send("Runtime.callFunctionOn", pick | {"objectGroup": SEARCH_GROUP})
+		described = await cdp.send("DOM.describeNode", {"objectId": node["result"]["objectId"]})
+	finally:
+		await cdp.send("Runtime.releaseObjectGroup", {"objectGroup": SEARCH_GROUP})
+	return found["result"]["value"], described["node"]["backendNodeId"]
+
+
+async def list_descendants(cdp: CDPSession, backend_id: int) -> set[int]:
+	"""The backend IDs of a DOM node and every node inside it, closed
+	shadow roots included."""
+	answer = await cdp.send("DOM.describeNode", {"backendNodeId": backend_id, "depth": -1, "pierce": True})
+	ids = set()
+	stack = [answer["node"]]
+	while stack:
+		node = stack.pop()
+		ids.add(node["backendNodeId"])
+		stack.extend(node.get("children", []))
+		stack.extend(node.get("shadowRoots", []))
+	return ids
+
+
+def collect_text(nodes: dict[str, TreeNode], node_id: str, max_chars: int) -> str:
+	"""The text under `node_id`, in page order; it stops once longer
+	than `max_chars`."""
+	parts = []
+	length = 0
+	stack = [node_id]
+	while stack and length <= max_chars:
+		node = nodes.get(stack.pop())
+		if node is None:
+			continue
+		if node.role == "StaticText" and node.name and not node.ignored:
+			parts.append(node.name)
+			length += len(node.name) + 1
+		stack.extend(reversed(node.children))
+	return " ".join(parts)
+
+
 async def list_controls(cdp: CDPSession) -> list[tuple[BannerButton, int]]:
 	"""Every named button and link of the main page that has a box,
 	each with its DOM node's backend ID, from Chromium's accessibility
 	tree (closed shadow roots included), in the tree's order."""
 	nodes = await read_tree(cdp)
 	controls = []
-	for node in nodes.values():
+	for node_id, node in nodes.items():
 		if node.role not in CONTROL_ROLES or node.ignored or not node.name or node.backend_id is None:
 			continue
 		box = await read_box(cdp, node.backend_id)
 		if box is not None:
-			controls.append((BannerButton(role=node.role, name=node.name, box=box), node.backend_id))
+			text = collect_text(nodes, node_id, BUTTON_TEXT_CHARS)
+			controls.append((BannerButton(role=node.role, name=node.name, box=box, text=text), node.backend_id))
 	return controls
 
 
@@ -122,35 +183,21 @@ class TreeSearch:
 	max_area: float  # in CSS pixels: the deep search's share of the viewport
 	max_text_chars: int
 
-	def collect_text(self, node_id: str) -> str:
-		"""The text under `node_id`, in page order; it stops once
-		longer than `max_text_chars`."""
-		parts = []
-		length = 0
-		stack = [node_id]
-		while stack and length <= self.max_text_chars:
-			node = self.nodes.get(stack.pop())
-			if node is None:
-				continue
-			if node.role == "StaticText" and node.name and not node.ignored:
-				parts.append(node.name)
-				length += len(node.name) + 1
-			stack.extend(reversed(node.children))
-		return " ".join(parts)
-
 	async def list_buttons(self, node_id: str) -> list[BannerButton]:
 		"""The named buttons and links under `node_id` that have a
 		box."""
 		buttons = []
 		stack = [node_id]
 		while stack:
-			node = self.nodes[stack.pop()]
+			current_id = stack.pop()
+			node = self.nodes[current_id]
 			stack.extend(reversed(node.children))
 			if node.role not in CONTROL_ROLES or node.ignored or not node.name:
 				continue
 			box = await read_box(self.cdp, node.backend_id)
 			if box is not None:
-				buttons.append(BannerButton(role=node.role, name=node.name, box=box))
+				text = collect_text(self.nodes, current_id, BUTTON_TEXT_CHARS)
+				buttons.append(BannerButton(role=node.role, name=node.name, box=box, text=text))
 		return buttons
 
 	async def climb(self, answer_id: str) -> ConsentBlock | None:
@@ -161,7 +208,7 @@ class TreeSearch:
 		parent_id = self.nodes[answer_id].parent
 		while parent_id is not None and parent_id in self.nodes:
 			parent = self.nodes[parent_id]
-			text = self.collect_text(parent_id)
+			text = collect_text(self.nodes, parent_id, self.max_text_chars)
 			if len(text) > self.max_text_chars:
 				return None
 			found = await read_element(self.cdp, parent.backend_id, 0) if TOPIC.search(text) else None
@@ -171,7 +218,7 @@ class TreeSearch:
 					return None
 				buttons = await self.list_buttons(parent_id)
 				element = f'{parent.role} "{parent.name}"' if parent.name else parent.role
-				return ConsentBlock(element=element, text=text, box=box, buttons=buttons)
+				return ConsentBlock(element=element, text=text, box=box, buttons=buttons, backend_id=parent.backend_id)
 			parent_id = parent.parent
 		return None
 

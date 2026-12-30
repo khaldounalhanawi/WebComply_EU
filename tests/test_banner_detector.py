@@ -3,7 +3,7 @@ from collections.abc import AsyncGenerator
 from pathlib import Path
 
 import pytest
-from playwright.async_api import Browser, Page
+from playwright.async_api import Browser, CDPSession, Page
 
 from webcomply import banner_detector
 from webcomply.banner_detector import find_banner, search_for_banner
@@ -25,6 +25,11 @@ async def page(browser: Browser) -> AsyncGenerator[Page]:
 	await context.close()
 
 
+@pytest.fixture
+async def cdp(page: Page) -> CDPSession:
+	return await page.context.new_cdp_session(page)
+
+
 async def test_known_consent_tool_found_by_its_selector(
 	page: Page, tmp_path: Path, settings: WebComplySettings
 ) -> None:
@@ -32,7 +37,7 @@ async def test_known_consent_tool_found_by_its_selector(
 		'<div id="CybotCookiebotDialog" style="position: fixed; bottom: 0; width: 100%; height: 150px">'
 		"This website uses cookies. <button>Allow all</button></div>"
 	)
-	search = await search_for_banner(page, tmp_path, settings)
+	search, _ = await search_for_banner(page, tmp_path, settings)
 	assert search.hit is not None
 	assert search.hit.method == "cmp_selector"
 	assert search.hit.cmp == "Cookiebot"
@@ -49,7 +54,7 @@ async def test_known_consent_tool_found_by_its_selector(
 
 async def test_unknown_banner_found_by_its_words(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
 	await page.set_content(f"<main>Artikel</main>{COOKIE_BAR}")
-	search = await search_for_banner(page, tmp_path, settings)
+	search, _ = await search_for_banner(page, tmp_path, settings)
 	assert search.hit is not None
 	assert search.hit.method == "keywords"
 	assert search.hit.cmp is None
@@ -60,7 +65,7 @@ async def test_innermost_floating_element_is_the_banner(
 	page: Page, tmp_path: Path, settings: WebComplySettings
 ) -> None:
 	await page.set_content(f'<div id="app" style="position: fixed; inset: 0"><main>Artikel</main>{COOKIE_BAR}</div>')
-	search = await search_for_banner(page, tmp_path, settings)
+	search, _ = await search_for_banner(page, tmp_path, settings)
 	assert search.hit is not None
 	assert search.hit.element == "div.cookie-bar"  # not the full-page wrapper around it
 
@@ -85,7 +90,7 @@ OVERLAY_BANNER = (
 
 async def test_full_screen_overlay_is_not_the_banner(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
 	await page.set_content(OVERLAY_BANNER)
-	search = await search_for_banner(page, tmp_path, settings)
+	search, _ = await search_for_banner(page, tmp_path, settings)
 	assert search.hit is not None
 	assert search.hit.element == "div.banner__container"  # the box inside, not the overlay over the whole screen
 	box = search.hit.bounding_box
@@ -97,7 +102,7 @@ async def test_banner_in_an_open_shadow_root(page: Page, tmp_path: Path, setting
 		'<div id="host"></div><script>document.getElementById("host").attachShadow({ mode: "open" }).innerHTML ='
 		" '<div role=\"dialog\">Datenschutz-Einstellungen <button>Akzeptieren</button></div>';</script>"
 	)
-	search = await search_for_banner(page, tmp_path, settings)
+	search, _ = await search_for_banner(page, tmp_path, settings)
 	assert search.hit is not None
 	assert search.hit.method == "keywords"
 	assert search.hit.text.startswith("Datenschutz-Einstellungen")
@@ -109,7 +114,7 @@ async def test_banner_inside_an_iframe(page: Page, tmp_path: Path, settings: Web
 		' srcdoc="<p>Nous utilisons des cookies.</p><button>Tout accepter</button>"></iframe>'
 	)
 	await page.wait_for_function("document.querySelector('iframe').contentDocument.body?.innerText")
-	search = await search_for_banner(page, tmp_path, settings)
+	search, _ = await search_for_banner(page, tmp_path, settings)
 	assert search.hit is not None
 	assert search.hit.frame_url == "about:srcdoc"
 	assert search.hit.bounding_box.width == 600  # the iframe's box on the screen
@@ -128,7 +133,7 @@ async def test_banner_inside_an_iframe(page: Page, tmp_path: Path, settings: Web
 )
 async def test_no_banner_seen(page: Page, tmp_path: Path, settings: WebComplySettings, html: str) -> None:
 	await page.set_content(html)
-	search = await search_for_banner(page, tmp_path, settings)
+	search, _ = await search_for_banner(page, tmp_path, settings)
 	assert search.hit is None
 	assert search.hidden_banner is None
 	assert search.error is None
@@ -171,7 +176,7 @@ async def test_hidden_banner_is_noted_for_n2(
 	page: Page, tmp_path: Path, settings: WebComplySettings, html: str, method: str, reason: str
 ) -> None:
 	await page.set_content(f"<h1>Shop</h1>{html}")
-	search = await search_for_banner(page, tmp_path, settings)
+	search, _ = await search_for_banner(page, tmp_path, settings)
 	assert search.hit is None
 	assert search.hidden_banner is not None
 	assert search.hidden_banner.method == method
@@ -187,13 +192,13 @@ async def test_visible_box_with_hidden_cookie_text_is_not_a_banner(
 		'<div style="position: fixed; bottom: 0; width: 100%; height: 50px">'
 		'<div style="visibility: hidden">Cookies <button>Accept</button></div></div>'
 	)
-	search = await search_for_banner(page, tmp_path, settings)
+	search, _ = await search_for_banner(page, tmp_path, settings)
 	assert search.hit is None  # judged by the text it shows: none
 
 
 async def test_visible_banner_has_no_hidden_one(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
 	await page.set_content(f'{COOKIE_BAR}<div id="onetrust-banner-sdk" style="display: none">{HIDDEN_BUTTON}')
-	search = await search_for_banner(page, tmp_path, settings)
+	search, _ = await search_for_banner(page, tmp_path, settings)
 	assert search.hit is not None
 	assert search.hit.hidden is None
 	assert search.hidden_banner is None  # N2 is only looked for when no banner is on the screen
@@ -205,7 +210,7 @@ async def test_accessibility_tree_kept_per_frame(page: Page, tmp_path: Path, set
 		'<iframe srcdoc="<p>Nous utilisons des cookies.</p><button>Tout accepter</button>"></iframe>'
 	)
 	await page.wait_for_function("document.querySelector('iframe').contentDocument.body?.innerText")
-	search = await search_for_banner(page, tmp_path, settings)
+	search, _ = await search_for_banner(page, tmp_path, settings)
 	files = search.accessibility_files
 	assert [entry.file for entry in files] == ["accessibility/01_page.yaml", "accessibility/02_frame.yaml"]
 	assert files[0].frame_url is None
@@ -219,13 +224,13 @@ async def test_accessibility_tree_kept_per_frame(page: Page, tmp_path: Path, set
 
 async def test_accessibility_tree_kept_without_banner(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
 	await page.set_content("<h1>A plain page</h1>")
-	search = await search_for_banner(page, tmp_path, settings)
+	search, _ = await search_for_banner(page, tmp_path, settings)
 	assert [entry.file for entry in search.accessibility_files] == ["accessibility/01_page.yaml"]
 
 
 async def test_page_gone_is_recorded_not_raised(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
 	await page.close()
-	search = await search_for_banner(page, tmp_path, settings)
+	search, _ = await search_for_banner(page, tmp_path, settings)
 	assert search.hit is None
 	assert search.error is not None
 
@@ -242,7 +247,7 @@ async def test_banner_that_comes_late_is_found_by_the_wait(
 ) -> None:
 	settings.banner_long_wait_s = 4
 	await page.set_content(LATE_BANNER)
-	search = await search_for_banner(page, tmp_path, settings)
+	search, _ = await search_for_banner(page, tmp_path, settings)
 	assert search.hit is not None
 	assert search.found_after_s is not None
 	assert 1 <= search.found_after_s <= 2.5  # checked every 0.5 s
@@ -255,7 +260,7 @@ async def test_banner_after_the_quick_phase_is_in_the_long_phase(
 	monkeypatch.setattr(banner_detector, "QUICK_PHASE_S", 0.5)
 	settings.banner_long_wait_s = 4
 	await page.set_content(LATE_BANNER)
-	search = await search_for_banner(page, tmp_path, settings)
+	search, _ = await search_for_banner(page, tmp_path, settings)
 	assert search.hit is not None
 	assert search.phase == "long"
 
@@ -263,14 +268,14 @@ async def test_banner_after_the_quick_phase_is_in_the_long_phase(
 async def test_no_wait_means_one_look(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
 	settings.banner_long_wait_s = 0
 	await page.set_content(LATE_BANNER)
-	search = await search_for_banner(page, tmp_path, settings)
+	search, _ = await search_for_banner(page, tmp_path, settings)
 	assert search.hit is None  # the banner comes after the one look
 
 
 async def test_no_banner_waits_the_whole_time(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
 	settings.banner_long_wait_s = 1.5
 	await page.set_content("<h1>A plain page</h1>")
-	search = await search_for_banner(page, tmp_path, settings)
+	search, _ = await search_for_banner(page, tmp_path, settings)
 	assert search.hit is None
 	assert search.found_after_s is None
 	assert search.phase is None
@@ -283,7 +288,7 @@ async def test_page_closed_during_the_wait_ends_it(page: Page, tmp_path: Path, s
 	settings.banner_long_wait_s = 10
 	await page.set_content("<h1>A plain page</h1>")
 	asyncio.get_running_loop().call_later(0.7, lambda: asyncio.ensure_future(page.close()))
-	search = await search_for_banner(page, tmp_path, settings)
+	search, _ = await search_for_banner(page, tmp_path, settings)
 	assert search.hit is None
 	assert search.error is not None
 	assert search.accessibility_files == []
@@ -301,7 +306,7 @@ async def test_banner_in_the_page_flow_is_found_by_the_deep_search(
 	page: Page, tmp_path: Path, settings: WebComplySettings
 ) -> None:
 	await page.set_content(IN_FLOW_BANNER)
-	search = await search_for_banner(page, tmp_path, settings)  # wait 0: the one check is also the last, so deep
+	search, _ = await search_for_banner(page, tmp_path, settings)  # wait 0: the one check is also the last, so deep
 	assert search.hit is not None
 	assert search.hit.found_by == "deep_search"
 	assert search.hit.element == "div.notice"
@@ -311,7 +316,7 @@ async def test_banner_in_the_page_flow_is_found_by_the_deep_search(
 async def test_deep_search_runs_in_the_first_check(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
 	settings.banner_long_wait_s = 4
 	await page.set_content(IN_FLOW_BANNER)
-	search = await search_for_banner(page, tmp_path, settings)
+	search, _ = await search_for_banner(page, tmp_path, settings)
 	assert search.hit is not None
 	assert search.hit.found_by == "deep_search"
 	assert search.found_after_s == 0
@@ -331,7 +336,7 @@ async def test_heavy_steps_run_again_at_the_start_of_the_long_phase(
 	monkeypatch.setattr(banner_detector, "QUICK_PHASE_S", 2.0)
 	settings.banner_long_wait_s = 4
 	await page.set_content(LATE_IN_FLOW_BANNER)
-	search = await search_for_banner(page, tmp_path, settings)
+	search, _ = await search_for_banner(page, tmp_path, settings)
 	assert search.hit is not None
 	assert search.hit.found_by == "deep_search"
 	assert search.found_after_s is not None
@@ -345,7 +350,7 @@ async def test_heavy_steps_run_only_twice(
 	monkeypatch.setattr(banner_detector, "QUICK_PHASE_S", 0.2)  # both heavy checks are over before the banner comes
 	settings.banner_long_wait_s = 2
 	await page.set_content(LATE_IN_FLOW_BANNER)
-	search = await search_for_banner(page, tmp_path, settings)
+	search, _ = await search_for_banner(page, tmp_path, settings)
 	assert search.hit is None
 
 
@@ -354,7 +359,7 @@ async def test_deep_search_in_an_open_shadow_root(page: Page, tmp_path: Path, se
 		'<div id="host"></div><script>document.getElementById("host").attachShadow({ mode: "open" }).innerHTML ='
 		" '<section>We use cookies. <button>Reject all</button></section>';</script>"
 	)
-	search = await search_for_banner(page, tmp_path, settings)
+	search, _ = await search_for_banner(page, tmp_path, settings)
 	assert search.hit is not None
 	assert search.hit.found_by == "deep_search"
 	assert search.hit.element == "section"
@@ -375,7 +380,7 @@ async def test_deep_search_ignores_big_or_hidden_parts(
 	page: Page, tmp_path: Path, settings: WebComplySettings, html: str
 ) -> None:
 	await page.set_content(html)
-	search = await search_for_banner(page, tmp_path, settings)
+	search, _ = await search_for_banner(page, tmp_path, settings)
 	assert search.hit is None
 
 
@@ -385,6 +390,12 @@ RULE_ONLY_BAR = (
 	"<main><h1>Shop</h1></main>"
 )
 BOX = '<div id="box" style="height: 80px">Hinweis <button id="go">Weiter</button></div>'
+# a consent tool's dimmed layer over the whole screen, the banner a drawn box inside a wrapper (Didomi, Yahoo)
+BACKDROP = (
+	'<div id="{id}" style="position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5)"><div class="border">'
+	'<div role="dialog" class="dialog" style="background: white; width: 600px; height: 300px; margin: 100px auto">'
+	"Wir verwenden Cookies. <button>Alle akzeptieren</button> <button>Alle ablehnen</button></div></div></div>"
+)
 
 
 def make_rules(page_rules: list[dict], frame_rules: list[dict] | None = None) -> CmpRules:
@@ -401,7 +412,7 @@ async def test_banner_known_only_to_autoconsent_is_found_by_its_rule(
 ) -> None:
 	await page.set_content(RULE_ONLY_BAR)
 	cmp_rules = load_cmp_rules()
-	search = await search_for_banner(page, tmp_path, settings, cmp_rules)
+	search, _ = await search_for_banner(page, tmp_path, settings, cmp_rules)
 	assert search.hit is not None
 	assert search.hit.found_by == "cmp_rules"
 	assert search.hit.method == "cmp_rule"
@@ -414,17 +425,18 @@ async def test_banner_known_only_to_autoconsent_is_found_by_its_rule(
 
 async def test_without_rules_that_bar_is_not_found(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
 	await page.set_content(RULE_ONLY_BAR)
-	search = await search_for_banner(page, tmp_path, settings)
+	search, _ = await search_for_banner(page, tmp_path, settings)
 	assert search.hit is None
 	assert search.cmp_rules is None
 
 
-async def test_rules_are_a_heavy_step(page: Page) -> None:
+async def test_rules_are_a_heavy_step(page: Page, cdp: CDPSession) -> None:
 	await page.set_content(BOX)
 	cmp_rules = make_rules([make_rule([{"exists": "#go"}])])
-	assert await find_banner(page, deep=False, cmp_rules=cmp_rules) is None  # not in the quick rounds
-	hit = await find_banner(page, deep=True, cmp_rules=cmp_rules)
-	assert hit is not None
+	assert await find_banner(page, cdp, deep=False, cmp_rules=cmp_rules) is None  # not in the quick rounds
+	found = await find_banner(page, cdp, deep=True, cmp_rules=cmp_rules)
+	assert found is not None
+	hit = found.hit
 	assert hit.found_by == "cmp_rules"
 
 
@@ -453,7 +465,7 @@ async def test_rules_are_a_heavy_step(page: Page) -> None:
 		(make_rule([{"exists": "#go"}], runContext={"urlPattern": "^about:"}), True),
 	],
 )
-async def test_rule_steps_are_checked_like_autoconsent(page: Page, rule: dict, found: bool) -> None:
+async def test_rule_steps_are_checked_like_autoconsent(page: Page, cdp: CDPSession, rule: dict, found: bool) -> None:
 	await page.set_content(
 		f"{BOX}<span class='item'>a</span><span class='item' style='display: none'>b</span>"
 		"<span class='gone' style='display: none'>c</span><div id='host'></div>"
@@ -461,44 +473,46 @@ async def test_rule_steps_are_checked_like_autoconsent(page: Page, rule: dict, f
 		" '<i class=\"inner\">x</i>';"
 		" document.getElementById('go').onclick = () => { window.clicked = true; };</script>"
 	)
-	hit = await find_banner(page, deep=True, cmp_rules=make_rules([rule]))
+	hit = await find_banner(page, cdp, deep=True, cmp_rules=make_rules([rule]))
 	assert (hit is not None) == found
 	assert await page.evaluate("window.clicked === undefined")
 
 
-async def test_cookie_step_reads_the_page_cookies(page: Page) -> None:
+async def test_cookie_step_reads_the_page_cookies(page: Page, cdp: CDPSession) -> None:
 	# served from a made-up address by Playwright itself (no network), because about:blank has no cookies
 	await page.route("https://shop.example/", lambda route: route.fulfill(content_type="text/html", body=BOX))
 	await page.goto("https://shop.example/")
 	await page.evaluate("document.cookie = 'seen=1'")
-	assert await find_banner(page, deep=True, cmp_rules=make_rules([make_rule([{"cookieContains": "seen=1"}])]))
-	assert not await find_banner(page, deep=True, cmp_rules=make_rules([make_rule([{"cookieContains": "other"}])]))
+	assert await find_banner(page, cdp, deep=True, cmp_rules=make_rules([make_rule([{"cookieContains": "seen=1"}])]))
+	assert not await find_banner(page, cdp, deep=True, cmp_rules=make_rules([make_rule([{"cookieContains": "other"}])]))
 
 
-async def test_rule_banner_off_the_screen_does_not_count(page: Page) -> None:
+async def test_rule_banner_off_the_screen_does_not_count(page: Page, cdp: CDPSession) -> None:
 	# autoconsent calls a transparent element visible; a hit must be a banner on the screen
 	await page.set_content('<div id="box" style="opacity: 0">Hinweis <button id="go">Weiter</button></div>')
-	assert await find_banner(page, deep=True, cmp_rules=make_rules([make_rule([{"exists": "#go"}])])) is None
+	assert await find_banner(page, cdp, deep=True, cmp_rules=make_rules([make_rule([{"exists": "#go"}])])) is None
 
 
-async def test_broken_rule_is_passed_over(page: Page) -> None:
+async def test_broken_rule_is_passed_over(page: Page, cdp: CDPSession) -> None:
 	await page.set_content(BOX)
 	broken = make_rule([{"exists": "div[[["}]) | {"name": "broken"}
 	working = make_rule([{"exists": "#go"}]) | {"name": "working"}
-	hit = await find_banner(page, deep=True, cmp_rules=make_rules([broken, working]))
-	assert hit is not None
+	found = await find_banner(page, cdp, deep=True, cmp_rules=make_rules([broken, working]))
+	assert found is not None
+	hit = found.hit
 	assert hit.cmp == "working"
 
 
-async def test_frame_rule_finds_a_banner_inside_an_iframe(page: Page) -> None:
+async def test_frame_rule_finds_a_banner_inside_an_iframe(page: Page, cdp: CDPSession) -> None:
 	await page.set_content(
 		f"<main>Artikel</main><iframe style='border: 0' width='600' height='200' srcdoc='{BOX}'></iframe>"
 	)
 	page_only = make_rules([make_rule([{"exists": "#go"}])])
-	assert await find_banner(page, deep=True, cmp_rules=page_only) is None  # page rules don't run in iframes
+	assert await find_banner(page, cdp, deep=True, cmp_rules=page_only) is None  # page rules don't run in iframes
 	in_frames = make_rules([], [make_rule([{"exists": "#go"}])])
-	hit = await find_banner(page, deep=True, cmp_rules=in_frames)
-	assert hit is not None
+	found = await find_banner(page, cdp, deep=True, cmp_rules=in_frames)
+	assert found is not None
+	hit = found.hit
 	assert hit.frame_url == "about:srcdoc"
 	assert hit.bounding_box.width == 600  # the iframe's box
 
@@ -526,7 +540,7 @@ async def test_banner_in_a_closed_shadow_root_is_found_in_the_accessibility_tree
 	page: Page, tmp_path: Path, settings: WebComplySettings
 ) -> None:
 	await page.set_content(CLOSED_BANNER)
-	search = await search_for_banner(page, tmp_path, settings)
+	search, _ = await search_for_banner(page, tmp_path, settings)
 	assert search.hit is not None
 	assert search.hit.found_by == "accessibility_tree"
 	assert search.hit.method == "accessibility_tree"
@@ -543,7 +557,7 @@ async def test_tree_hit_keeps_the_buttons_with_their_boxes(
 	page: Page, tmp_path: Path, settings: WebComplySettings
 ) -> None:
 	await page.set_content(CLOSED_BANNER)
-	search = await search_for_banner(page, tmp_path, settings)
+	search, _ = await search_for_banner(page, tmp_path, settings)
 	assert search.hit is not None
 	buttons = [(button.role, button.name) for button in search.hit.buttons]
 	assert buttons == [
@@ -563,7 +577,7 @@ async def test_tree_finds_a_plain_div_banner(page: Page, tmp_path: Path, setting
 			"We use cookies. <button>Accept</button> <button>Reject</button></div>"
 		)
 	)
-	search = await search_for_banner(page, tmp_path, settings)
+	search, _ = await search_for_banner(page, tmp_path, settings)
 	assert search.hit is not None
 	assert search.hit.found_by == "accessibility_tree"
 	assert search.hit.text.startswith("We use cookies.")
@@ -573,9 +587,10 @@ async def test_tree_finds_a_plain_div_banner(page: Page, tmp_path: Path, setting
 async def test_tree_is_a_heavy_step(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
 	await page.set_content(CLOSED_BANNER)
 	tree = await page.context.new_cdp_session(page)
-	assert await find_banner(page, deep=False, tree=tree) is None  # not in the quick checks
-	hit = await find_banner(page, deep=True, tree=tree)
-	assert hit is not None
+	assert await find_banner(page, tree, deep=False) is None  # not in the quick checks
+	found = await find_banner(page, tree, deep=True)
+	assert found is not None
+	hit = found.hit
 	assert hit.found_by == "accessibility_tree"
 
 
@@ -598,7 +613,7 @@ async def test_tree_ignores_non_banners(
 	page: Page, tmp_path: Path, settings: WebComplySettings, inner_html: str
 ) -> None:
 	await page.set_content(closed_root(inner_html))
-	search = await search_for_banner(page, tmp_path, settings)
+	search, _ = await search_for_banner(page, tmp_path, settings)
 	assert search.hit is None
 
 
@@ -608,5 +623,27 @@ async def test_tree_ignores_answer_and_cookie_words_far_apart(
 	await page.set_content(
 		closed_root(f"<form><button>OK</button></form><p>{'Text. ' * 700}</p><p>Datenschutz</p>", host_style="")
 	)
-	search = await search_for_banner(page, tmp_path, settings)
+	search, _ = await search_for_banner(page, tmp_path, settings)
 	assert search.hit is None
+
+
+async def test_known_tool_backdrop_is_narrowed_to_its_banner(
+	page: Page, tmp_path: Path, settings: WebComplySettings
+) -> None:
+	await page.set_content(BACKDROP.format(id="didomi-popup"))
+	search, _ = await search_for_banner(page, tmp_path, settings)
+	assert search.hit is not None
+	assert (search.hit.cmp, search.hit.selector) == ("Didomi", "#didomi-popup")
+	assert search.hit.element == "div.dialog"
+	assert (search.hit.bounding_box.width, search.hit.bounding_box.height) == (600, 300)
+
+
+async def test_rule_backdrop_is_narrowed_to_its_banner(page: Page, cdp: CDPSession) -> None:
+	not_floating = BACKDROP.replace("position: fixed", "position: absolute").replace(' role="dialog"', "")
+	await page.set_content(not_floating.format(id="layer"))
+	assert await find_banner(page, cdp) is None  # only the rule knows it
+	rule = make_rule([{"exists": "#layer"}], [{"visible": "#layer"}])
+	found = await find_banner(page, cdp, deep=True, cmp_rules=make_rules([rule]))
+	assert found is not None
+	assert found.hit.found_by == "cmp_rules"
+	assert found.hit.element == "div.dialog"

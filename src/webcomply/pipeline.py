@@ -92,10 +92,10 @@ async def look_at_site(browser: Browser, record: ScanRecord, setup: ScannerSetup
 async def handle_valid_page(session: BrowserSession, record: ScanRecord, setup: ScannerSetup) -> None:
 	"""Nodes 5–12 on a page that passed the gate, while its session is
 	still open."""
-	await detect_banner(session.page, record, setup)
+	banner_node = await detect_banner(session.page, record, setup)
 	if record.banner is None:
 		return
-	record.first_layer, handles = await measure_first_layer(session.page, record.banner)
+	record.first_layer, handles = await measure_first_layer(session.page, record.banner, banner_node)
 	record.banner_dom = await measure_banner_dom(session.page, handles, record.scan_dir)
 	if handles is None:
 		return
@@ -107,19 +107,21 @@ async def handle_valid_page(session: BrowserSession, record: ScanRecord, setup: 
 	record.snapshots.append(before_click)
 
 
-async def detect_banner(page: Page, record: ScanRecord, setup: ScannerSetup) -> None:
+async def detect_banner(page: Page, record: ScanRecord, setup: ScannerSetup) -> int | None:
 	"""Nodes 5–7: search for the banner, then run the vision check
 	(node 7) if the search found nothing and did not stop on an
-	error."""
+	error. Returns the banner's DOM node in the page, if the search
+	found it there."""
 	if record.first_look is None:
-		return
+		return None
 	settings = setup.settings
-	record.banner = await search_for_banner(page, record.scan_dir, settings, setup.cmp_rules)
+	record.banner, banner_node = await search_for_banner(page, record.scan_dir, settings, setup.cmp_rules)
 	if record.banner.hit is not None or record.banner.error is not None:
-		return
+		return banner_node
 	await run_vision_check(
 		page, record.banner, record.scan_dir, record.first_look, setup.vision_agent, settings.timeout_s
 	)
+	return None
 
 
 def note_look(look: FirstLook, scan_dir: Path, files: PageFiles) -> None:

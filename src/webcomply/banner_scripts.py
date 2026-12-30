@@ -31,6 +31,82 @@ ON_SCREEN_JS = """
 # One element found by a selector: its description, with `hidden` null when it is on the screen.
 READ_ELEMENT_JS = "(element, textChars) => {" + ON_SCREEN_JS + "return describe(element, textChars); }"
 
+# Every script that searches for the banner returns the element it found as `node`, so node 8 starts from that
+# element and not from its description.
+
+# Shared by the searches that can hit a backdrop (needs `args.topic`, `args.answer`; `args.wantHidden` optional).
+# A banner = topic words + an answer button. `narrowBanner`: a floating element over (almost) the whole screen is a
+# backdrop, e.g. a full-screen dialog or a consent tool's dimmed layer: the banner is the part inside it that holds
+# the cookie words and the consent answer; then, out of a backdrop, through wrappers that draw nothing themselves (no
+# background, border or shadow), into the only child that holds all their text: the banner is the first box drawn.
+BANNER_PARTS_JS = """
+	const topic = new RegExp(args.topic, "i");
+	const answer = new RegExp(args.answer, "i");
+	const controls = "button, a, [role=button], input[type=button], input[type=submit]";
+	// a banner on the screen is judged by the text it shows; a hidden one (N2) by the text in its page code
+	const textOf = (element) => (args.wantHidden ? readText(element) : element.innerText || "");
+	const hasAnswer = (element) => [...element.querySelectorAll(controls)]
+		.some((control) => answer.test(textOf(control) || control.value || ""));
+	const isBanner = (element) => topic.test(textOf(element)) && hasAnswer(element);
+	const coversScreen = (element) => {
+		const box = element.getBoundingClientRect();
+		return box.width * box.height >= 0.9 * window.innerWidth * window.innerHeight;
+	};
+	const childrenOf = (element) => [...(element.shadowRoot ? element.shadowRoot.children : []), ...element.children];
+	const isClear = (color) => color === "transparent" || (color.startsWith("rgba(") && color.endsWith(", 0)"));
+	const isDrawn = (element) => {
+		const style = getComputedStyle(element);
+		const border = ["top", "right", "bottom", "left"].some((side) =>
+			parseFloat(style.getPropertyValue(`border-${side}-width`)) > 0
+			&& style.getPropertyValue(`border-${side}-style`) !== "none"
+			&& !isClear(style.getPropertyValue(`border-${side}-color`)));
+		const painted = style.backgroundImage !== "none" || style.boxShadow !== "none";
+		return !isClear(style.backgroundColor) || border || painted;
+	};
+	const narrowBanner = (element) => {
+		let banner = element;
+		while (coversScreen(banner)) {
+			const inside = childrenOf(banner).find(isBanner);
+			if (!inside) break;
+			banner = inside;
+		}
+		while (banner !== element && !isDrawn(banner)) {
+			const text = textOf(banner).trim();
+			const inside = childrenOf(banner).find((child) => textOf(child).trim() === text);
+			if (!inside) break;
+			banner = inside;
+		}
+		return banner;
+	};
+"""
+
+# Known consent tools' banners (node 5): per `[cmp, selector]`, the first match in the page, else in the first open
+# shadow root that has one; it counts when it is on the screen, or with `wantHidden` (N2) when it is not. One on the
+# screen that is a backdrop is narrowed to the banner inside it (Didomi's `#didomi-popup` is the dimmed layer).
+SELECTOR_SEARCH_JS = (
+	"(args) => {"
+	+ ON_SCREEN_JS
+	+ BANNER_PARTS_JS
+	+ """
+	const roots = [document];
+	for (let index = 0; index < roots.length; index++) {
+		for (const element of roots[index].querySelectorAll("*")) {
+			if (element.shadowRoot) roots.push(element.shadowRoot);
+		}
+	}
+	for (const [cmp, selector] of args.selectors) {
+		const root = roots.find((candidate) => candidate.querySelector(selector) !== null);
+		if (!root) continue;
+		const element = root.querySelector(selector);
+		const shown = hiddenReason(element) === null;
+		if (shown === args.wantHidden) continue;
+		const banner = shown ? narrowBanner(element) : element;
+		return { cmp, selector, node: banner, ...describe(banner, args.textChars) };
+	}
+	return null;
+}"""
+)
+
 # The innermost floating element (fixed, sticky, layered, or a dialog) with topic words and an answer button, also
 # inside open shadow roots; innermost, so a full-page wrapper never counts as the banner. `wholeDocument`: in an
 # iframe the banner often is the whole document, so its body counts too. `wantHidden` (N2): only elements that are
@@ -38,18 +114,11 @@ READ_ELEMENT_JS = "(element, textChars) => {" + ON_SCREEN_JS + "return describe(
 KEYWORD_SEARCH_JS = (
 	"(args) => {"
 	+ ON_SCREEN_JS
+	+ BANNER_PARTS_JS
 	+ """
-	const topic = new RegExp(args.topic, "i");
-	const answer = new RegExp(args.answer, "i");
-	const controls = "button, a, [role=button], input[type=button], input[type=submit]";
-	// a banner on the screen is judged by the text it shows; a hidden one (N2) by the text in its page code
-	const textOf = (element) => (args.wantHidden ? readText(element) : element.innerText || "");
 	const isFloating = (element, style) => style.position === "fixed" || style.position === "sticky"
 		|| (style.position === "absolute" && parseInt(style.zIndex, 10) >= 10)
 		|| element.tagName === "DIALOG" || ["dialog", "alertdialog"].includes(element.getAttribute("role"));
-	const hasAnswer = (element) => [...element.querySelectorAll(controls)]
-		.some((control) => answer.test(textOf(control) || control.value || ""));
-	const isBanner = (element) => topic.test(textOf(element)) && hasAnswer(element);
 	const found = [];
 	const visit = (root) => {
 		for (const element of root.querySelectorAll("*")) {
@@ -64,38 +133,8 @@ KEYWORD_SEARCH_JS = (
 	if (found.length === 0 && args.wholeDocument && document.body && isBanner(document.body)) found.push(document.body);
 	const inner = found.filter((element) => !found.some((other) => other !== element && element.contains(other)));
 	if (inner.length === 0) return null;
-	// a floating element over (almost) the whole screen is a backdrop, e.g. a full-screen dialog: the banner is the
-	// part inside it that holds the cookie words and the consent answer
-	const coversScreen = (element) => {
-		const box = element.getBoundingClientRect();
-		return box.width * box.height >= 0.9 * window.innerWidth * window.innerHeight;
-	};
-	// then, out of a backdrop, through wrappers that draw nothing themselves (no background, border or shadow), into
-	// the only child that holds all their text: the banner is the first box that is drawn
-	const childrenOf = (element) => [...(element.shadowRoot ? element.shadowRoot.children : []), ...element.children];
-	const isClear = (color) => color === "transparent" || (color.startsWith("rgba(") && color.endsWith(", 0)"));
-	const isDrawn = (element) => {
-		const style = getComputedStyle(element);
-		const border = ["top", "right", "bottom", "left"].some((side) =>
-			parseFloat(style.getPropertyValue(`border-${side}-width`)) > 0
-			&& style.getPropertyValue(`border-${side}-style`) !== "none"
-			&& !isClear(style.getPropertyValue(`border-${side}-color`)));
-		const painted = style.backgroundImage !== "none" || style.boxShadow !== "none";
-		return !isClear(style.backgroundColor) || border || painted;
-	};
-	let banner = inner[0];
-	while (coversScreen(banner)) {
-		const inside = childrenOf(banner).find(isBanner);
-		if (!inside) break;
-		banner = inside;
-	}
-	while (banner !== inner[0] && !isDrawn(banner)) {
-		const text = textOf(banner).trim();
-		const inside = childrenOf(banner).find((child) => textOf(child).trim() === text);
-		if (!inside) break;
-		banner = inside;
-	}
-	return describe(banner, args.textChars);
+	const banner = narrowBanner(inner[0]);
+	return { node: banner, ...describe(banner, args.textChars) };
 }"""
 )
 
@@ -139,7 +178,7 @@ DEEP_SEARCH_JS = (
 		for (const control of root.querySelectorAll(controls)) {
 			if (hiddenReason(control) !== null || !answer.test(control.innerText || control.value || "")) continue;
 			const banner = bannerAround(control);
-			if (banner) return describe(banner, args.textChars);
+			if (banner) return { node: banner, ...describe(banner, args.textChars) };
 		}
 	}
 	return null;
@@ -152,10 +191,12 @@ DEEP_SEARCH_JS = (
 # `eval` steps need autoconsent's own scripts, which are not run, so they fail; any other step is unknown and fails,
 # as in autoconsent. A selector array is a chain through shadow roots and same-origin iframes. The element recorded is
 # the first one on the screen named by the rule's popup check (then its other selectors); a rule whose elements are
-# all off the screen does not count, so a hit always means a banner on the screen.
+# all off the screen does not count, so a hit always means a banner on the screen. A backdrop is narrowed to the
+# banner inside it.
 CMP_RULES_JS = (
 	"(args) => {"
 	+ ON_SCREEN_JS
+	+ BANNER_PARTS_JS
 	+ r"""
 	const queryOne = (selector, parent) => {
 		if (selector.startsWith("xpath/")) {
@@ -239,7 +280,8 @@ CMP_RULES_JS = (
 			if (!runSteps(rule.detectCmp) || !runSteps(rule.detectPopup)) continue;
 			const banner = bannerOf(rule);
 			if (!banner) continue;
-			return { rule: rule.name, selector: banner.selector, ...describe(banner.element, args.textChars) };
+			const element = narrowBanner(banner.element);
+			return { rule: rule.name, selector: banner.selector, node: element, ...describe(element, args.textChars) };
 		} catch (error) {
 			// a selector or pattern this browser can't read: the rule does not count
 		}
