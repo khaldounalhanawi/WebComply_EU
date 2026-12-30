@@ -43,6 +43,8 @@ VISION_SCREENSHOT = "screenshots/05_vision.png"  # the screen sent to the vision
 BANNER_HTML_FILE = "banner.html.txt"  # the banner's page code (node 10a)
 BEFORE_CLICK_SCREENSHOT = "screenshots/06_before_click.png"  # node 11a, right before the reject click
 AFTER_CLICK_SCREENSHOT = "screenshots/07_after_click.png"  # node 8b, once the banner closed or the wait ended
+AFTER_REJECT_SCREENSHOT = "screenshots/08_after_reject.png"  # node 8c, 5 s after the reject click
+AFTER_RELOAD_SCREENSHOT = "screenshots/09_after_reload.png"  # node 8c, 5 s after the reloaded document arrived
 # Node 5: the accessibility tree of each frame at the end of the banner search; place is `page` or `frame`.
 ACCESSIBILITY_FILE = "accessibility/{number:02d}_{place}.yaml"
 

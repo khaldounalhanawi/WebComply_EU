@@ -52,6 +52,7 @@ async def click_in_page(page: Page, button: LayerButton, backend_id: int) -> Nav
 	point = None
 	error = None
 	at = datetime.now(UTC)
+
 	cdp = await page.context.new_cdp_session(page)
 	try:
 		point, error = await find_click_point(cdp, backend_id)
@@ -62,6 +63,7 @@ async def click_in_page(page: Page, button: LayerButton, backend_id: int) -> Nav
 		error = failure.message
 	finally:
 		await cdp.detach()
+
 	clicked = point is not None and error is None
 	return NavAction(
 		action="click", target=button.name, meaning=button.meaning, method="coordinates", point=point, at=at,
@@ -126,11 +128,13 @@ async def make_reject_click(
 		action = await click_in_page(page, reject.button, reject.element)
 	else:
 		action = await click_in_frame(reject.button, reject.element)
+
 	if action.clicked:
 		try:
 			closed = await wait_for_close(page, handles, reject.element)
 		except PlaywrightError as failure:
 			error = failure.message
+
 	checked_at = datetime.now(UTC) if action.clicked else None
 	screenshot_file, screenshot_error = await save_screenshot(page, scan_dir, AFTER_CLICK_SCREENSHOT, timeout_s)
 	return ActionLog(

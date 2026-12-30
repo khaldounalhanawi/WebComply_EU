@@ -462,6 +462,17 @@ class NavAction(BaseModel):
 	error: str | None = None  # why it was not made
 
 
+class ReloadStep(BaseModel):
+	"""The one reload after the reject (node 8c): measured, never
+	clicked."""
+
+	started_at: datetime  # UTC
+	loaded_at: datetime | None = None  # UTC: the reloaded document arrived; `after_reload` is 5 s after it
+	# a banner on the screen again at the `after_reload` snapshot (one check, no click): the reject was not remembered
+	banner: BannerHit | None = None
+	error: str | None = None  # why the reload failed, or why the banner was not checked
+
+
 class ActionLog(BaseModel):
 	"""What the navigator did on the first layer and whether the
 	reject click closed the banner (nodes 8b, 9). Whether the site
@@ -474,6 +485,7 @@ class ActionLog(BaseModel):
 	clicks_to_accept: int | None = None  # counted, not clicked: 1 when accept is on the first layer; None: it isn't
 	screenshot_file: str | None = None  # the screen after the click
 	error: str | None = None  # why no click was made, or why the log is incomplete
+	reload: ReloadStep | None = None  # only when the reject click closed the banner (node 8c)
 
 
 class ScanRecord(BaseModel):

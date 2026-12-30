@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 from playwright.async_api import Browser, Page
 
 from webcomply.active_scan import current_scan_dir
+from webcomply.after_reject import watch_after_reject, watch_after_reload
 from webcomply.banner_detector import search_for_banner
 from webcomply.banner_dom import measure_banner_dom
 from webcomply.browser import BrowserSession
@@ -91,22 +92,36 @@ async def look_at_site(browser: Browser, record: ScanRecord, setup: ScannerSetup
 
 
 async def handle_valid_page(session: BrowserSession, record: ScanRecord, setup: ScannerSetup) -> None:
-	"""Nodes 5–12, up to the reject click (8b), on a page that passed
-	the gate, while its session is still open."""
+	"""Nodes 5–12 on a page that passed the gate, while its session is
+	still open: banner, first layer, reject click, then what the site
+	does after it (8c, only when the click closed the banner)."""
 	if record.first_look is None:
 		return
-	record.banner, banner_node_id = await detect_banner(session.page, record.first_look, record.scan_dir, setup)
-	record.first_layer, handles = await measure_first_layer(session.page, record.banner, banner_node_id)
-	record.banner_dom = await measure_banner_dom(session.page, handles, record.scan_dir)
+	page = session.page
+	scan_dir = record.scan_dir
+	cmp_rules = setup.cmp_rules
+	timeout_s = setup.settings.timeout_s
+
+	record.banner, banner_node_id = await detect_banner(page, record.first_look, scan_dir, setup)
+	record.first_layer, handles = await measure_first_layer(page, record.banner, banner_node_id)
+	record.banner_dom = await measure_banner_dom(page, handles, scan_dir)
 	if handles is None:
 		return
-	site = find_site_domain(session.page.url)
-	timeout_s = setup.settings.timeout_s
+
+	site = find_site_domain(page.url)
 	before_click = await take_network_snapshot(
-		session, "before_click", site, record.scan_dir, BEFORE_CLICK_SCREENSHOT, timeout_s
+		session, "before_click", site, scan_dir, BEFORE_CLICK_SCREENSHOT, timeout_s
 	)
 	record.snapshots.append(before_click)
-	record.action_log = await click_reject(session.page, handles, record.scan_dir, timeout_s)
+	record.action_log = await click_reject(page, handles, scan_dir, timeout_s)
+	if not record.action_log.banner_closed:
+		return
+
+	clicked_at = record.action_log.actions[-1].at
+	after_reject = await watch_after_reject(session, clicked_at, site, scan_dir, timeout_s)
+	record.snapshots.append(after_reject)
+	after_reload, record.action_log.reload = await watch_after_reload(session, site, scan_dir, timeout_s, cmp_rules)
+	record.snapshots.append(after_reload)
 
 
 async def detect_banner(

@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="de">
+<head><meta charset="utf-8"><title>Reject store</title></head>
+<body>
+<h1>Ein Shop</h1>
+<!-- ?store=rejected keeps the reject, ?store=accepted stores it wrongly as an accept, ?store=none forgets it.
+     A stored accept loads /tracker.gif on every page load; any stored choice hides the banner. -->
+<div id="onetrust-banner-sdk" hidden
+	style="position: fixed; bottom: 0; left: 0; right: 0; height: 120px; background: white">
+	<p>Wir verwenden Cookies.</p>
+	<button id="accept">Alle akzeptieren</button>
+	<button id="reject">Alle ablehnen</button>
+</div>
+<script>
+	const store = new URLSearchParams(location.search).get("store");
+	const banner = document.getElementById("onetrust-banner-sdk");
+	const choice = localStorage.getItem("consent");
+	if (choice === "accepted") new Image().src = "/tracker.gif";
+	if (choice === null) banner.hidden = false;
+	document.getElementById("reject").onclick = () => {
+		if (store !== "none") localStorage.setItem("consent", store);
+		banner.remove();
+	};
+</script>
+</body>
+</html>
