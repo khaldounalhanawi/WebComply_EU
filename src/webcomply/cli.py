@@ -12,6 +12,7 @@ from dotenv import load_dotenv
 from pydantic import ValidationError
 
 from webcomply.browser import BrowserUnavailableError, open_browser
+from webcomply.button_llm import create_button_agent
 from webcomply.cmp_rules import CmpRulesError
 from webcomply.config import CaptchaMode, ScannerSetup, WebComplySettings
 from webcomply.gate_llm import create_gate_agent
@@ -145,8 +146,11 @@ def build_setup(
 
 	gate_agent = create_gate_agent(settings.gate_model) if settings.use_ai else None
 	vision_agent = create_vision_agent(settings.vision_model) if settings.use_ai else None
+	button_agent = create_button_agent(settings.gate_model) if settings.use_ai else None
 	try:
-		return ScannerSetup(settings=settings, gate_agent=gate_agent, vision_agent=vision_agent)
+		return ScannerSetup(
+			settings=settings, gate_agent=gate_agent, vision_agent=vision_agent, button_agent=button_agent
+		)
 	except CmpRulesError as error:
 		typer.echo(f"Cannot start: {error}", err=True)
 		raise typer.Exit(code=2) from error
@@ -160,7 +164,10 @@ async def probe_ai(setup: ScannerSetup) -> tuple[ScannerSetup, list[LlmStepUsage
 	without AI, and the usage of the pings."""
 	settings = setup.settings
 	if setup.gate_agent is None:
-		log.warning("AI is off: the gate's LLM check (V5) and the vision check are skipped; results are marked unsure")
+		log.warning(
+			"AI is off: the gate's LLM check (V5), the vision check and the button LLM are skipped; "
+			"results are marked unsure"
+		)
 		return setup, []
 	models = [("Gate LLM", setup.gate_agent, settings.gate_model)]
 	if setup.vision_agent is not None and settings.vision_model != settings.gate_model:
@@ -179,7 +186,7 @@ async def probe_ai(setup: ScannerSetup) -> tuple[ScannerSetup, list[LlmStepUsage
 			raise typer.Exit(code=2)
 		if not typer.confirm("Continue without AI?", default=False):
 			raise typer.Exit(code=1)
-		return replace(setup, gate_agent=None, vision_agent=None), startup_usage
+		return replace(setup, gate_agent=None, vision_agent=None, button_agent=None), startup_usage
 	return setup, startup_usage
 
 

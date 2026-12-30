@@ -56,7 +56,8 @@ LABELS: list[tuple[ButtonMeaning, re.Pattern[str]]] = [
 	("accept", re.compile("|".join(ACCEPT_LABELS))),
 	("privacy", re.compile("|".join(PRIVACY_LABELS))),
 ]
-SNAPSHOT_CONTROL = re.compile(r'^\s*- (button|link) "((?:[^"\\]|\\.)*)"(?::(?: (.+))?)?$', re.MULTILINE)
+# `- button "Ablehnen" [disabled]: Ablehnen`: role, name, states such as [disabled] / [expanded] / [pressed], text
+SNAPSHOT_CONTROL = re.compile(r'^\s*- (button|link) "((?:[^"\\]|\\.)*)"(?: \[[^\]]*\])*(?::(?: (.+))?)?$', re.MULTILINE)
 SNAPSHOT_TIMEOUT_MS = 5000
 LOCATE_TIMEOUT_MS = 1000  # per element: reading the box of an element that is already there
 LOGGED_MEANINGS = ("reject", "accept", "settings", "save", "privacy")

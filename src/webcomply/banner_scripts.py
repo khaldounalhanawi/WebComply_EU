@@ -24,11 +24,13 @@ ON_SCREEN_JS = """
 			text: readText(element).slice(0, textChars),
 			box: { x: box.x, y: box.y, width: box.width, height: box.height },
 			hidden: hiddenReason(element),
+			iframe: element.tagName === "IFRAME" ? { name: element.name || element.id, src: element.src } : null,
 		};
 	};
 """
 
-# One element found by a selector: its description, with `hidden` null when it is on the screen.
+# One element found by a selector: its description, with `hidden` null when it is on the screen and `iframe` (its
+# name or id, and address) when it is an iframe.
 READ_ELEMENT_JS = "(element, textChars) => {" + ON_SCREEN_JS + "return describe(element, textChars); }"
 
 # Every script that searches for the banner returns the element it found as `node`, so node 8 starts from that
@@ -39,6 +41,12 @@ READ_ELEMENT_JS = "(element, textChars) => {" + ON_SCREEN_JS + "return describe(
 # backdrop, e.g. a full-screen dialog or a consent tool's dimmed layer: the banner is the part inside it that holds
 # the cookie words and the consent answer; then, out of a backdrop, through wrappers that draw nothing themselves (no
 # background, border or shadow), into the only child that holds all their text: the banner is the first box drawn.
+# `climbToBanner` (needs `args.maxShare`, `args.maxTextChars`): from an element up to the nearest parent with topic
+# words outside its own buttons and an answer button, on the screen and within the limits; a row of buttons whose
+# labels say "cookies" is not the banner, but it is kept when no parent above it has the words. `growBanner`: a
+# consent tool's selector or rule can name a part of the banner, e.g. its accept button (gov.uk); an element with no
+# buttons inside can't be the banner, so it is climbed from. An iframe, a shadow host or a custom element may hold
+# buttons we can't see, so it stays.
 BANNER_PARTS_JS = """
 	const topic = new RegExp(args.topic, "i");
 	const answer = new RegExp(args.answer, "i");
@@ -78,11 +86,37 @@ BANNER_PARTS_JS = """
 		}
 		return banner;
 	};
+	const holdsControls = (element) => element.tagName === "IFRAME" || element.shadowRoot !== null
+		|| element.tagName.includes("-") || element.querySelector(controls) !== null;
+	const outerParent = (node) => node.parentElement || node.getRootNode().host || null;
+	const textOutsideControls = (element) => {
+		let text = textOf(element);
+		for (const control of element.querySelectorAll(controls)) text = text.replace(textOf(control), "");
+		return text;
+	};
+	const climbToBanner = (start) => {
+		const viewArea = window.innerWidth * window.innerHeight;
+		let fallback = null;
+		for (let node = outerParent(start); node && node !== document.documentElement; node = outerParent(node)) {
+			if (textOf(node).length > args.maxTextChars) break;
+			if (!isBanner(node)) continue;
+			const box = node.getBoundingClientRect();
+			if (hiddenReason(node) !== null || box.width * box.height > args.maxShare * viewArea) break;
+			if (topic.test(textOutsideControls(node))) return node;
+			fallback = fallback || node;
+		}
+		return fallback;
+	};
+	const growBanner = (element) => {
+		if (!element.matches(controls) && holdsControls(element)) return element;
+		return climbToBanner(element) || element;
+	};
 """
 
 # Known consent tools' banners (node 5): per `[cmp, selector]`, the first match in the page, else in the first open
 # shadow root that has one; it counts when it is on the screen, or with `wantHidden` (N2) when it is not. One on the
-# screen that is a backdrop is narrowed to the banner inside it (Didomi's `#didomi-popup` is the dimmed layer).
+# screen that is a part of the banner is grown to it, and one that is a backdrop narrowed to the banner inside it
+# (Didomi's `#didomi-popup` is the dimmed layer).
 SELECTOR_SEARCH_JS = (
 	"(args) => {"
 	+ ON_SCREEN_JS
@@ -100,7 +134,7 @@ SELECTOR_SEARCH_JS = (
 		const element = root.querySelector(selector);
 		const shown = hiddenReason(element) === null;
 		if (shown === args.wantHidden) continue;
-		const banner = shown ? narrowBanner(element) : element;
+		const banner = shown ? narrowBanner(growBanner(element)) : element;
 		return { cmp, selector, node: banner, ...describe(banner, args.textChars) };
 	}
 	return null;
@@ -140,34 +174,14 @@ KEYWORD_SEARCH_JS = (
 
 
 # Deep search (node 6, phase 2): a banner that sits in the page flow instead of floating over it, e.g. a bar at the
-# top. Starts from each consent button on the screen (page and open shadow roots) and climbs to the nearest parent
-# whose text has a topic word; that parent counts if it is on the screen, at most `maxShare` of the viewport and at
-# most `maxTextChars` long, so a page section or the whole page never counts. Climbing from the buttons keeps it
-# cheap on big pages (no text read for every element).
+# top. Starts from each consent button on the screen (page and open shadow roots) and climbs to the banner around it
+# (`climbToBanner`), so a page section or the whole page never counts. Climbing from the buttons keeps it cheap on
+# big pages (no text read for every element).
 DEEP_SEARCH_JS = (
 	"(args) => {"
 	+ ON_SCREEN_JS
+	+ BANNER_PARTS_JS
 	+ """
-	const topic = new RegExp(args.topic, "i");
-	const answer = new RegExp(args.answer, "i");
-	const controls = "button, a, [role=button], input[type=button], input[type=submit]";
-	const viewArea = window.innerWidth * window.innerHeight;
-	const parentOf = (node) => {
-		if (node.parentElement) return node.parentElement;
-		const root = node.getRootNode();
-		return root instanceof ShadowRoot ? root.host : null;
-	};
-	const bannerAround = (control) => {
-		for (let node = parentOf(control); node && node !== document.documentElement; node = parentOf(node)) {
-			const text = node.innerText || "";
-			if (text.length > args.maxTextChars) return null;
-			if (!topic.test(text)) continue;
-			const box = node.getBoundingClientRect();
-			const small = box.width * box.height <= args.maxShare * viewArea;
-			return hiddenReason(node) === null && small ? node : null;
-		}
-		return null;
-	};
 	const roots = [document];
 	for (let index = 0; index < roots.length; index++) {
 		for (const element of roots[index].querySelectorAll("*")) {
@@ -177,7 +191,7 @@ DEEP_SEARCH_JS = (
 	for (const root of roots) {
 		for (const control of root.querySelectorAll(controls)) {
 			if (hiddenReason(control) !== null || !answer.test(control.innerText || control.value || "")) continue;
-			const banner = bannerAround(control);
+			const banner = climbToBanner(control);
 			if (banner) return { node: banner, ...describe(banner, args.textChars) };
 		}
 	}
@@ -191,8 +205,8 @@ DEEP_SEARCH_JS = (
 # `eval` steps need autoconsent's own scripts, which are not run, so they fail; any other step is unknown and fails,
 # as in autoconsent. A selector array is a chain through shadow roots and same-origin iframes. The element recorded is
 # the first one on the screen named by the rule's popup check (then its other selectors); a rule whose elements are
-# all off the screen does not count, so a hit always means a banner on the screen. A backdrop is narrowed to the
-# banner inside it.
+# all off the screen does not count, so a hit always means a banner on the screen. A part of the banner is grown to
+# it, a backdrop narrowed to the banner inside it.
 CMP_RULES_JS = (
 	"(args) => {"
 	+ ON_SCREEN_JS
@@ -280,7 +294,7 @@ CMP_RULES_JS = (
 			if (!runSteps(rule.detectCmp) || !runSteps(rule.detectPopup)) continue;
 			const banner = bannerOf(rule);
 			if (!banner) continue;
-			const element = narrowBanner(banner.element);
+			const element = narrowBanner(growBanner(banner.element));
 			return { rule: rule.name, selector: banner.selector, node: element, ...describe(element, args.textChars) };
 		} catch (error) {
 			// a selector or pattern this browser can't read: the rule does not count
@@ -291,10 +305,27 @@ CMP_RULES_JS = (
 )
 
 
-# Shared by the DOM measurement's scripts: the parent of an element, across a shadow root's boundary (a closed one
-# too: the code runs on a node inside it), and an element's opacity with every parent's multiplied in.
+# Shared by the DOM measurement's scripts and the click (8b). A web component shows the page's own elements and text
+# through its <slot>s, so what is drawn inside an element is not always inside it in the page code: `parentOf` is the
+# parent as drawn (the slot an element is shown in, else its parent, across a shadow root's boundary; a slot in a
+# closed shadow root can't be seen from outside, so there the page-code parent), `isInside` also counts what the
+# element's own slots show, and `reachesPoint` says whether a click at (x, y) lands on the element: the top element at
+# that point, asked in the element's own shadow root (a closed one too: the code runs on a node inside it), is the
+# element or drawn inside it. `seenOpacity`: an element's opacity with every parent's multiplied in.
 PARENTS_JS = """
-	const parentOf = (node) => node.parentElement || node.getRootNode().host || null;
+	const parentOf = (node) => node.assignedSlot || node.parentElement || node.getRootNode().host || null;
+	const isInside = (element, node) => {
+		const slots = [...element.querySelectorAll("slot"), ...(element.tagName === "SLOT" ? [element] : [])];
+		const slotted = new Set(slots.flatMap((slot) => slot.assignedElements({ flatten: true })));
+		for (let current = node; current; current = current.parentElement || current.getRootNode().host || null) {
+			if (current === element || slotted.has(current)) return true;
+		}
+		return false;
+	};
+	const reachesPoint = (element, x, y) => {
+		const top = element.getRootNode().elementsFromPoint(x, y)[0];
+		return top !== undefined && isInside(element, top);
+	};
 	const seenOpacity = (element) => {
 		let opacity = 1;
 		for (let node = element; node !== null; node = parentOf(node)) {
@@ -329,8 +360,6 @@ MEASURE_CONTROL_JS = (
 		return width > best.width ? { side, width } : best;
 	}, { side: "top", width: 0 });
 	const box = element.getBoundingClientRect();
-	const root = element.getRootNode();
-	const top = root.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
 	return {
 		tag: element.tagName.toLowerCase(),
 		text: (element.innerText || "").trim().slice(0, 200),
@@ -345,10 +374,13 @@ MEASURE_CONTROL_JS = (
 		font_size: parseFloat(style.fontSize),
 		font_weight: style.fontWeight,
 		opacity: seenOpacity(element),
-		on_top: top !== null && (top === element || element.contains(top)),
+		on_top: reachesPoint(element, box.x + box.width / 2, box.y + box.height / 2),
 	};
 }"""
 )
+
+# Whether a click at (x, y) lands on the element (8b's check before the click).
+REACHES_POINT_JS = "(element, x, y) => {" + PARENTS_JS + "return reachesPoint(element, x, y); }"
 
 # From a banner button up to the banner: the nearest parent whose box is the banner's (within 2 px); its HTML and
 # opacity. `box` null: the element itself. Null when no parent matches.

@@ -234,3 +234,10 @@ def log_network_snapshot(snapshot: NetworkSnapshot) -> None:
 	)
 	if snapshot.error is not None:
 		log.warning("snapshot %s is incomplete: %s", snapshot.name, snapshot.error)
+	if snapshot.refused_requests:
+		log.warning(
+			"snapshot %s: the site refused %d of its own requests (HTTP 403 / 429): its bot protection may have"
+			" flagged the scanner, so the traffic from then on may be incomplete",
+			snapshot.name,
+			snapshot.refused_requests,
+		)

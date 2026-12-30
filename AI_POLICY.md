@@ -4,7 +4,7 @@ WebComply EU uses large language models (LLMs) for a few judgements that plain c
 
 **The principle:** plain Python first. An LLM is asked only when the cheaper checks can't decide, it gets as little as it needs, and it never decides a finding on its own.
 
-Status: the validity gate's text check (V5) and the banner search's vision check (V6) are **built**. The other LLM steps are **planned**; their measures come from the design and are marked as such.
+Status: the validity gate's text check (V5), the banner search's vision check (V6) and the button meanings of the first layer (8a) are **built**. The other LLM steps are **planned**; their measures come from the design and are marked as such.
 
 ## Where AI is used
 
@@ -12,11 +12,12 @@ Status: the validity gate's text check (V5) and the banner search's vision check
 |---|---|---|
 | Validity gate, V5 | Labels the first page as normal / error / captcha / blocked / unclear, from its text | Built |
 | Banner search: vision check, V6 | One call when no banner was found by any cheaper step: the screenshot finds the banner (or an error page), the accessibility tree gives the exact button names | Built |
+| First layer: button meanings, 8a | One call when the label lists found no reject or no settings button: says what the buttons no list knew do, in any language | Built |
 | Cookie-purpose judge, C7 | Judges the purpose of cookies no tracker list knows | Planned |
 | Reject labels, C2 | Judges an unknown button label ("reject" or not) | Planned |
 | Legal agent | Maps confirmed findings to legal passages (RAG) | Planned |
 
-The models are chosen in settings (`WEBCOMPLY_GATE_MODEL` and `WEBCOMPLY_VISION_MODEL`, both default `anthropic:claude-haiku-5-5`). Through Pydantic AI, any provider works, including a local model (`ollama:…`).
+The models are chosen in settings (`WEBCOMPLY_GATE_MODEL` and `WEBCOMPLY_VISION_MODEL`, both default `anthropic:claude-haiku-5-5`; the button meanings use the gate's model). Through Pydantic AI, any provider works, including a local model (`ollama:…`).
 
 ## Keeping token use low
 
@@ -35,6 +36,8 @@ The models are chosen in settings (`WEBCOMPLY_GATE_MODEL` and `WEBCOMPLY_VISION_
 | **Only unknown cookies** go to the C7 judge; cookies in tracker lists are decided by lookup | C7 | Planned |
 | **Small input for the vision call:** one viewport screenshot plus the accessibility tree (page first, then frames, dialogs first, link addresses removed), cut to 8,000 characters; never HTML. The tree is much shorter than HTML, is what a screen reader sees, and gives the exact button names | Vision check | Built |
 | **Small output for the vision call:** a verdict, up to three buttons and a one-line reason; at most 600 output tokens, a 30 s timeout, no SDK retries | Vision check | Built |
+| **Only when the label lists fail.** The button meanings are asked only when no reject or no settings button was found by label and some button is still unknown; at most one call per scan, never with AI off | Button meanings | Built |
+| **Small input and output for the button meanings:** the start of the banner's text (1,000 characters) and one line per button (shown text and name, 100 characters each); back a meaning per unknown button and a one-line reason, at most 400 output tokens, a 15 s timeout, no retry at all (user) | Button meanings | Built |
 | **Token use is measured.** Every call records its requests, input and output tokens and seconds, retries and rejected answers included; each run adds them up per step and model (startup check included, so the total matches the provider's bill) in the run index, and prints them at the end | All steps | Built |
 
 ## Getting good answers
@@ -68,10 +71,13 @@ Scanned pages are untrusted. A page could hide text such as "ignore your instruc
 - **The screenshot decides, the tree names.** The vision model gives its verdict from the screenshot alone; the tree only supplies exact button names, and the scan then finds those buttons in the page itself and takes their real position, so a wrong box from the model is replaced by a measured one. A plain-Python check reads the full tree: if the model saw no consent banner but the tree holds one (cookie words with an accept or reject button), the result is marked unsure for a human. *Built.*
 - **The vision check gets the same guard.** The accessibility tree goes between delimiters like the gate's text, text seen in the screenshot is treated the same way, and the answer only routes the scan, never makes a finding. A test puts an injection string in the tree. *Built.*
 
+- **The button meanings get the same guard,** and a strict check of the answer: a meaning only for a button marked unknown, each button once, otherwise nothing of the answer is used. The lists' meanings are never overwritten, and `unclear` changes nothing. A test puts a fake delimiter and a fake button line in a label. *Built.*
+
 ### Against failures
 
 - **An LLM failure never breaks a scan.** No key, a wrong key, a timeout (15 s), rate limits or a malformed answer: one retry, then the page goes on as valid, marked unsure ("V5 not available: …"). *Built.*
 - **The vision check never breaks a scan either:** one retry, then "LLM not available", recorded; the scan goes on as "no banner found, not confirmed" (`banner_unsure`). *Built.*
+- **The button meanings never break a scan:** one try, no retry (user); a failure or an unusable answer is recorded, and the buttons keep the lists' meanings, so with no reject found nothing is clicked. *Built.*
 - **Startup check.** Before the first site, one tiny call checks the model and key (the vision model too, when it isn't the gate's). If it fails, the user chooses: continue without AI, or stop. A headless run, or a run with nobody at the terminal, stops with a hint, so nothing runs without AI silently. *Built.*
 - **Without AI** (`--no-ai` or `WEBCOMPLY_USE_AI=false`), the scan still runs. Pages that pass the plain checks are marked unsure, and the report will say the LLM check didn't run. *Built.*
 
@@ -92,7 +98,7 @@ Each LLM step records what it was given and what it said. For the gate this is `
 - the error, if there was no answer
 - its usage: requests, input and output tokens, seconds (all attempts)
 
-*Built (gate); the same for every planned LLM step. The vision check also records which accessibility files were sent and how much was cut. Steps that gather facts (gate V5, vision check V6) are sealed with the evidence (node 13); judgment steps (C7, C2 labels, legal agent) are recorded in the judgment files (`result.json`, `findings.json`), which cite the seal hash.*
+*Built (gate); the same for every planned LLM step. The vision check also records which accessibility files were sent and how much was cut. The button meanings record the same in `first_layer.button_llm`, and each button says where its meaning came from (`meaning_from`: `labels` or `llm`). Steps that gather facts (gate V5, vision check V6, button meanings 8a) are sealed with the evidence (node 13); judgment steps (C7, C2 labels, legal agent) are recorded in the judgment files (`result.json`, `findings.json`), which cite the seal hash.*
 
 ## Privacy and keys
 

@@ -517,6 +517,94 @@ async def test_frame_rule_finds_a_banner_inside_an_iframe(page: Page, cdp: CDPSe
 	assert hit.bounding_box.width == 600  # the iframe's box
 
 
+# gov.uk: a bar in the page flow, its autoconsent rule's popup check names the accept button, not the bar
+BUTTON_RULE_BAR = (
+	'<div id="bar"><div class="message"><h2>Cookies on GOV.UK</h2><p>We use some essential cookies.</p>'
+	'<div class="buttons"><button class="answer">Accept additional cookies</button>'
+	'<button class="answer">Reject additional cookies</button><a href="#">View cookies</a></div></div></div>'
+	"<main><h1>Welcome</h1><p>Services and information.</p></main>"
+)
+
+
+@pytest.mark.parametrize("selector", [".message .answer", ".message h2"])
+async def test_rule_naming_a_part_of_the_banner_finds_the_whole_banner(
+	page: Page, cdp: CDPSession, selector: str
+) -> None:
+	await page.set_content(BUTTON_RULE_BAR)
+	rule = make_rule([{"exists": ".message"}], [{"exists": selector}])
+	found = await find_banner(page, cdp, deep=True, cmp_rules=make_rules([rule]))
+	assert found is not None
+	assert found.hit.found_by == "cmp_rules"
+	assert found.hit.element == "div.message"
+	assert "Reject additional cookies" in found.hit.text
+
+
+async def test_rule_naming_a_button_without_a_banner_around_it_keeps_the_button(page: Page, cdp: CDPSession) -> None:
+	await page.set_content(f"<main><p>{'Text. ' * 700}</p><p>Cookies</p><button id='go'>OK</button></main>")
+	rule = make_rule([{"exists": "#go"}], [{"visible": "#go"}])
+	found = await find_banner(page, cdp, deep=True, cmp_rules=make_rules([rule]))
+	assert found is not None
+	assert found.hit.element == "button#go"
+
+
+async def test_rule_naming_an_iframe_finds_the_banner_in_it(page: Page, cdp: CDPSession) -> None:
+	await page.set_content(
+		f"<main>Artikel</main><iframe id='consent' width='600' height='200' srcdoc='{BOX}'></iframe>"
+	)
+	await page.wait_for_function("document.querySelector('iframe').contentDocument.body?.innerText")
+	rule = make_rule([{"exists": "#consent"}], [{"visible": "#consent"}])
+	found = await find_banner(page, cdp, deep=True, cmp_rules=make_rules([rule]))
+	assert found is not None
+	assert found.hit.frame_url == "about:srcdoc"
+	assert found.node is None
+
+
+# a bar in the page flow whose buttons say "cookies": the bar is the banner, not its button row
+COOKIE_LABEL_ROW = (
+	'<div class="bar"><p>{message} <a href="#">Einstellungen</a></p>'
+	'<div class="row"><button>Accept all cookies</button><button>Reject all cookies</button></div></div>'
+	"<main><h1>Shop</h1><p>Unsere Produkte.</p></main>"
+)
+
+
+@pytest.mark.parametrize(
+	("message", "element"),
+	[
+		("Wir nutzen Cookies für Statistik.", "div.bar"),
+		("Wir messen die Nutzung.", "div.row"),  # cookie words only on the buttons: the row, as before
+	],
+)
+async def test_deep_search_climbs_past_a_row_of_cookie_buttons(
+	page: Page, tmp_path: Path, settings: WebComplySettings, message: str, element: str
+) -> None:
+	await page.set_content(COOKIE_LABEL_ROW.format(message=message))
+	search, _ = await search_for_banner(page, tmp_path, settings)
+	assert search.hit is not None
+	assert search.hit.found_by == "deep_search"
+	assert search.hit.element == element
+
+
+async def test_tree_climbs_past_a_row_of_cookie_buttons(
+	page: Page, tmp_path: Path, settings: WebComplySettings
+) -> None:
+	await page.set_content(
+		closed_root(
+			'<section aria-label="Hinweis" style="position: fixed; bottom: 0; width: 100%; height: 150px">'
+			"<p>Wir nutzen Cookies für Statistik. <a href='#'>Einstellungen</a></p>"
+			"<div><button>Nur notwendige Cookies</button><button>Alle akzeptieren</button></div></section>"
+		)
+	)
+	search, _ = await search_for_banner(page, tmp_path, settings)
+	assert search.hit is not None
+	assert search.hit.found_by == "accessibility_tree"
+	assert search.hit.element == 'region "Hinweis"'
+	assert [button.name for button in search.hit.buttons] == [
+		"Einstellungen",
+		"Nur notwendige Cookies",
+		"Alle akzeptieren",
+	]
+
+
 def closed_root(inner_html: str, host_style: str = "position: fixed; z-index: 2147483647") -> str:
 	"""A page whose banner is drawn in a closed shadow root, like
 	Transcend's: the page's own scripts can't see it."""

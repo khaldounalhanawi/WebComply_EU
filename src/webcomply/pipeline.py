@@ -11,6 +11,7 @@ from webcomply.after_reject import watch_after_reject, watch_after_reload
 from webcomply.banner_detector import search_for_banner
 from webcomply.banner_dom import measure_banner_dom
 from webcomply.browser import BrowserSession
+from webcomply.button_llm import read_unknown_buttons
 from webcomply.clicker import click_reject
 from webcomply.config import ScannerSetup, WebComplySettings
 from webcomply.evidence import seal_scan_folder
@@ -100,10 +101,12 @@ async def handle_valid_page(session: BrowserSession, record: ScanRecord, setup: 
 	page = session.page
 	scan_dir = record.scan_dir
 	cmp_rules = setup.cmp_rules
-	timeout_s = setup.settings.timeout_s
+	settings = setup.settings
+	timeout_s = settings.timeout_s
 
 	record.banner, banner_node_id = await detect_banner(page, record.first_look, scan_dir, setup)
-	record.first_layer, handles = await measure_first_layer(page, record.banner, banner_node_id)
+	first_layer, handles = await measure_first_layer(page, record.banner, banner_node_id)
+	record.first_layer, handles = await read_unknown_buttons(first_layer, handles, record.banner, setup.button_agent)
 	record.banner_dom = await measure_banner_dom(page, handles, scan_dir)
 	if handles is None:
 		return
@@ -120,7 +123,7 @@ async def handle_valid_page(session: BrowserSession, record: ScanRecord, setup: 
 	clicked_at = record.action_log.actions[-1].at
 	after_reject = await watch_after_reject(session, clicked_at, site, scan_dir, timeout_s)
 	record.snapshots.append(after_reject)
-	after_reload, record.action_log.reload = await watch_after_reload(session, site, scan_dir, timeout_s, cmp_rules)
+	after_reload, record.action_log.reload = await watch_after_reload(session, site, scan_dir, settings, cmp_rules)
 	record.snapshots.append(after_reload)
 
 

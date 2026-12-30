@@ -80,6 +80,8 @@ class FixtureSiteHandler(SimpleHTTPRequestHandler):
 			self.send_page(CHALLENGE_PAGE + '<a id="solve" href="/captcha-solved">I am human</a>', status=403)
 		elif self.path.startswith("/real-page"):  # sets its own cookie a little later, like a tracker script
 			self.send_page(REAL_PAGE)
+		elif self.path.startswith("/blocks-on-reload"):  # the reject-store page, then 403 like Akamai's block page
+			self.send_blocked_on_reload()
 		elif self.path == "/error-page":  # an error page that still answers 200
 			self.send_page("<h1>Sorry, this site can’t be reached right now.</h1>")
 		elif self.path == "/download":
@@ -116,6 +118,16 @@ class FixtureSiteHandler(SimpleHTTPRequestHandler):
 			return
 		self.seen_paths.add(self.path)
 		self.send_page(CHALLENGE_PAGE, status=403)
+
+	def send_blocked_on_reload(self) -> None:
+		if self.path in self.seen_paths:
+			self.send_page('<h1>Access Denied</h1><p>You don\'t have permission to access "/" on this server.</p>', 403)
+			return
+		self.seen_paths.add(self.path)
+		self.send_response(200)
+		self.send_header("Content-Type", "text/html; charset=utf-8")
+		self.end_headers()
+		self.wfile.write((SITE_DIR / "reject-store.html").read_bytes())
 
 	def send_page(self, body: str, status: int = 200) -> None:
 		self.send_response(status)

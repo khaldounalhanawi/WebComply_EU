@@ -240,6 +240,28 @@ async def test_first_layer_in_a_closed_shadow_root(page: Page, tmp_path: Path, s
 
 
 @pytest.mark.browser
+@pytest.mark.parametrize("mode", ["open", "closed"])
+async def test_buttons_shown_through_the_banners_slot_belong_to_it(
+	page: Page, tmp_path: Path, settings: WebComplySettings, mode: str
+) -> None:
+	await page.set_content(
+		"<x-consent><p>Wir verwenden Cookies.</p><button>Alle akzeptieren</button><button>Alle ablehnen</button>"
+		f'</x-consent><script>document.querySelector("x-consent").attachShadow({{ mode: "{mode}" }}).innerHTML ='
+		' \'<div role="dialog" aria-label="Cookies" style="position: fixed; bottom: 0; left: 0; right: 0;'
+		" height: 120px; background: white\"><slot></slot></div>';</script>"
+	)
+	search, banner_node_id = await search_for_banner(page, tmp_path, settings)
+	assert search.hit is not None
+	assert search.hit.element == 'dialog "Cookies"'
+	layer, _ = await measure_first_layer(page, search, banner_node_id)
+	assert layer is not None
+	assert [(button.name, button.meaning) for button in layer.buttons] == [
+		("Alle akzeptieren", "accept"),
+		("Alle ablehnen", "reject"),
+	]
+
+
+@pytest.mark.browser
 async def test_banner_without_a_reject_label(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
 	await page.set_content(
 		'<div id="onetrust-banner-sdk" style="position: fixed; bottom: 0; width: 100%; height: 100px">'
@@ -289,3 +311,43 @@ async def test_page_gone_is_recorded_not_raised(page: Page, tmp_path: Path, sett
 	assert layer is not None
 	assert layer.error is not None
 	assert layer.buttons == []
+
+
+# Sourcepoint: the known tool's selector names the iframe that holds the banner
+SOURCEPOINT_IFRAME = (
+	'<main>Artikel</main><iframe id="sp_message_iframe_1" style="position: fixed; bottom: 0; width: 800px;'
+	' height: 200px; border: 0" srcdoc="<p>Wir verwenden Cookies.</p><button>Alle akzeptieren</button>'
+	"<button>Ablehnen</button><a href='#'>Einstellungen</a>\"></iframe>"
+)
+
+
+@pytest.mark.browser
+async def test_known_tools_iframe_is_read_as_the_banners_iframe(
+	page: Page, tmp_path: Path, settings: WebComplySettings
+) -> None:
+	await page.set_content(SOURCEPOINT_IFRAME)
+	await page.wait_for_function("document.querySelector('iframe').contentDocument.body?.innerText")
+	search, banner_node_id = await search_for_banner(page, tmp_path, settings)
+	assert search.hit is not None
+	assert (search.hit.cmp, search.hit.frame_url) == ("Sourcepoint", "about:srcdoc")
+	assert banner_node_id is None
+	layer, _ = await measure_first_layer(page, search, banner_node_id)
+	assert layer is not None
+	assert layer.read_from == "iframe"
+	found = [(button.name, button.meaning) for button in layer.buttons]
+	assert found == [("Alle akzeptieren", "accept"), ("Ablehnen", "reject"), ("Einstellungen", "settings")]
+
+
+@pytest.mark.browser
+async def test_iframe_buttons_with_a_state_are_kept(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
+	await page.set_content(
+		'<iframe style="position: fixed; bottom: 0; width: 600px; height: 200px; border: 0"'
+		' srcdoc="<p>Wir verwenden Cookies.</p><button>Alle akzeptieren</button><button disabled>Ablehnen</button>'
+		"<button aria-expanded='true'>Einstellungen</button><button aria-pressed='true'>Statistik</button>\"></iframe>"
+	)
+	await page.wait_for_function("document.querySelector('iframe').contentDocument.body?.innerText")
+	search, banner_node_id = await search_for_banner(page, tmp_path, settings)
+	layer, _ = await measure_first_layer(page, search, banner_node_id)
+	assert layer is not None
+	names = [button.name for button in layer.buttons]
+	assert names == ["Alle akzeptieren", "Ablehnen", "Einstellungen", "Statistik"]

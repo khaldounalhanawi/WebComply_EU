@@ -127,28 +127,39 @@ async def evaluate_on_page(
 
 
 async def list_descendants(cdp: CDPSession, backend_id: int) -> set[int]:
-	"""The backend IDs of a DOM node and every node inside it, closed
-	shadow roots included."""
-	answer = await cdp.send("DOM.describeNode", {"backendNodeId": backend_id, "depth": -1, "pierce": True})
+	"""The backend IDs of a DOM node and every node drawn inside it:
+	its children, closed shadow roots included, and the page's
+	elements its slots show (a web component draws the page's own
+	elements in its <slot>s), with theirs."""
 	ids = set()
-	stack = [answer["node"]]
-	while stack:
-		node = stack.pop()
-		ids.add(node["backendNodeId"])
-		stack.extend(node.get("children", []))
-		stack.extend(node.get("shadowRoots", []))
+	pending = [backend_id]
+	while pending:
+		shown_id = pending.pop()
+		if shown_id in ids:
+			continue
+		answer = await cdp.send("DOM.describeNode", {"backendNodeId": shown_id, "depth": -1, "pierce": True})
+		stack = [answer["node"]]
+		while stack:
+			node = stack.pop()
+			ids.add(node["backendNodeId"])
+			stack.extend(node.get("children", []))
+			stack.extend(node.get("shadowRoots", []))
+			slotted = [shown["backendNodeId"] for shown in node.get("distributedNodes", [])]
+			pending.extend(shown for shown in slotted if shown not in ids)
 	return ids
 
 
-def collect_text(nodes: dict[str, TreeNode], node_id: str, max_chars: int) -> str:
-	"""The text under `node_id`, in page order; it stops once longer
+def collect_text(nodes: dict[str, TreeNode], node_id: str, max_chars: int, skip_controls: bool = False) -> str:
+	"""The text under `node_id`, in page order, without the text of
+	its buttons and links with `skip_controls`; it stops once longer
 	than `max_chars`."""
 	parts = []
 	length = 0
 	stack = [node_id]
 	while stack and length <= max_chars:
-		node = nodes.get(stack.pop())
-		if node is None:
+		current_id = stack.pop()
+		node = nodes.get(current_id)
+		if node is None or (skip_controls and current_id != node_id and node.role in CONTROL_ROLES):
 			continue
 		if node.role == "StaticText" and node.name and not node.ignored:
 			parts.append(node.name)
@@ -202,25 +213,35 @@ class TreeSearch:
 
 	async def climb(self, answer_id: str) -> ConsentBlock | None:
 		"""From a consent-answer button up to the nearest parent
-		element whose text has a cookie or consent word; that parent
-		is the banner if it is on the screen and not too big. Too much
-		text on the way up ends the climb."""
+		element whose text has a cookie or consent word outside its
+		buttons and links, on the screen and not too big; a parent
+		with the word only on its buttons is kept in case no parent
+		above has it. Too much text on the way up ends the climb."""
+		fallback = None
 		parent_id = self.nodes[answer_id].parent
 		while parent_id is not None and parent_id in self.nodes:
 			parent = self.nodes[parent_id]
 			text = collect_text(self.nodes, parent_id, self.max_text_chars)
 			if len(text) > self.max_text_chars:
-				return None
+				break
 			found = await read_element(self.cdp, parent.backend_id, 0) if TOPIC.search(text) else None
 			if found is not None:
 				box = BoundingBox(**found["box"])
 				if found["hidden"] is not None or box.width * box.height > self.max_area:
-					return None
-				buttons = await self.list_buttons(parent_id)
-				element = f'{parent.role} "{parent.name}"' if parent.name else parent.role
-				return ConsentBlock(element=element, text=text, box=box, buttons=buttons, backend_id=parent.backend_id)
+					break
+				block = await self.read_block(parent_id, text, box)
+				if TOPIC.search(collect_text(self.nodes, parent_id, self.max_text_chars, skip_controls=True)):
+					return block
+				fallback = fallback or block
 			parent_id = parent.parent
-		return None
+		return fallback
+
+	async def read_block(self, node_id: str, text: str, box: BoundingBox) -> ConsentBlock:
+		"""The consent block at `node_id`, with its buttons."""
+		node = self.nodes[node_id]
+		buttons = await self.list_buttons(node_id)
+		element = f'{node.role} "{node.name}"' if node.name else node.role
+		return ConsentBlock(element=element, text=text, box=box, buttons=buttons, backend_id=node.backend_id)
 
 
 async def find_consent_block(page: Page, cdp: CDPSession, max_share: float, max_text_chars: int) -> ConsentBlock | None:

@@ -5,6 +5,7 @@ from typing import Literal
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from webcomply.button_llm import ButtonAgent
 from webcomply.cmp_rules import CmpRules, load_cmp_rules
 from webcomply.gate_llm import GateAgent
 from webcomply.vision_llm import VisionAgent
@@ -31,6 +32,7 @@ class WebComplySettings(BaseSettings):
 	# are the quick phase (node 5); the rest is the long phase (node 6). 0: one look, no waiting.
 	banner_long_wait_s: float = Field(default=8.0, ge=0)
 	# Gate LLM (V5), any Pydantic AI model string. The key goes in the provider's own variable (ANTHROPIC_API_KEY, ...).
+	# The button LLM (node 8a) uses the same model.
 	gate_model: str = "anthropic:claude-haiku-5-5"
 	# Vision check (node 7), any Pydantic AI model that takes images; the startup check pings it if it isn't the gate's.
 	vision_model: str = "anthropic:claude-haiku-5-5"
@@ -49,4 +51,5 @@ class ScannerSetup:
 	settings: WebComplySettings
 	gate_agent: GateAgent | None = None  # None: AI is off, the gate skips V5
 	vision_agent: VisionAgent | None = None  # None: AI is off, "no banner found" stays unconfirmed (node 7)
+	button_agent: ButtonAgent | None = None  # None: AI is off, buttons no label list knows stay `other` (node 8a)
 	cmp_rules: CmpRules = field(default_factory=load_cmp_rules)  # autoconsent rules (node 6), checked on load

@@ -369,6 +369,32 @@ class BannerSearch(BaseModel):
 ButtonMeaning = Literal["reject", "save", "settings", "accept", "privacy", "other"]
 
 
+class ButtonRead(BaseModel):
+	"""The button LLM's meaning for one button it was asked about."""
+
+	number: int = Field(description="The number in square brackets before the button.")
+	meaning: ButtonMeaning | Literal["unclear"]
+
+
+class ButtonAnswer(BaseModel):
+	"""The button LLM's answer (structured output)."""
+
+	buttons: list[ButtonRead]
+	short_reason: str = Field(description="One line, at most 100 characters.")
+
+
+class ButtonCall(BaseModel):
+	"""Record of the button LLM's call (node 8a) for the evidence:
+	what was sent and what came back."""
+
+	model: str  # e.g. `anthropic:claude-haiku-5-5`
+	prompt_hash: str  # SHA-256 of the instructions, so a changed prompt shows up in the evidence
+	prompt: str  # the exact text sent (the start of the banner's text and its numbered buttons)
+	answer: ButtonAnswer | None = None  # None: no answer
+	error: str | None = None  # why no meaning was taken from it (no key, timeout, malformed or unusable answer, ...)
+	usage: LlmUsage = Field(default_factory=LlmUsage)
+
+
 class LayerButton(BaseModel):
 	"""A button or link on the banner's first layer (node 8a)."""
 
@@ -376,6 +402,7 @@ class LayerButton(BaseModel):
 	name: str  # its accessible name
 	text: str = ""  # the text it shows; empty for an icon
 	meaning: ButtonMeaning  # from its text, else from its name
+	meaning_from: Literal["labels", "llm"] = "labels"  # the label lists, or the button LLM when no list knew it
 	box: BoundingBox
 	on_screen: bool  # its middle is inside the viewport: seen without scrolling the page
 	frame_url: str | None = None  # the iframe it is in; None: the page itself
@@ -390,6 +417,8 @@ class FirstLayer(BaseModel):
 	read_from: Literal["page_tree", "iframe"] | None = None
 	buttons: list[LayerButton] = []  # those whose middle is inside the banner's box, in page order
 	error: str | None = None  # why the layer could not be read
+	# asked when the label lists found no reject or no settings button, about the buttons no list knew
+	button_llm: ButtonCall | None = None
 
 
 class ControlStyle(BaseModel):
@@ -434,6 +463,9 @@ class BannerDom(BaseModel):
 SnapshotName = Literal["before_click", "after_reject", "after_reload"]
 
 
+REFUSED_STATUSES = (403, 429)  # forbidden, too many requests: how bot protection refuses a request
+
+
 class NetworkSnapshot(BaseModel):
 	"""The cookies at one named moment of the navigator, and the
 	requests sent since the previous snapshot (node 11)."""
@@ -445,6 +477,14 @@ class NetworkSnapshot(BaseModel):
 	cookies: list[CookieEntry] = []
 	screenshot_file: str | None = None
 	error: str | None = None  # why the snapshot is incomplete
+
+	@computed_field
+	@property
+	def refused_requests(self) -> int:
+		"""How many of the site's own requests in this window were
+		refused (HTTP 403 or 429): a sign that its bot protection
+		flagged the scanner, so later traffic may be incomplete."""
+		return sum(1 for entry in self.requests if entry.third_party is False and entry.status in REFUSED_STATUSES)
 
 
 class NavAction(BaseModel):
@@ -468,6 +508,10 @@ class ReloadStep(BaseModel):
 
 	started_at: datetime  # UTC
 	loaded_at: datetime | None = None  # UTC: the reloaded document arrived; `after_reload` is 5 s after it
+	status: int | None = None  # HTTP status of the reloaded document
+	# the gate's plain checks (V1–V4, no LLM) on the reloaded page, at `after_reload`. Not valid: the site refused the
+	# scanner (e.g. its bot protection answered 403), so the banner was not checked and the reload is not judged
+	gate: GateResult | None = None
 	# a banner on the screen again at the `after_reload` snapshot (one check, no click): the reject was not remembered
 	banner: BannerHit | None = None
 	error: str | None = None  # why the reload failed, or why the banner was not checked

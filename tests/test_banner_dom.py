@@ -128,6 +128,44 @@ async def test_covered_button_is_not_on_top(page: Page, tmp_path: Path, settings
 	assert on_top == {"Alle akzeptieren": True, "Ablehnen": False}
 
 
+@pytest.mark.parametrize("mode", ["open", "closed"])
+async def test_web_component_buttons_with_a_slot_are_on_top(
+	page: Page, tmp_path: Path, settings: WebComplySettings, mode: str
+) -> None:
+	component = (
+		"<script>customElements.define('wb-button', class extends HTMLElement { constructor() { super();"
+		f" this.attachShadow({{ mode: '{mode}' }}).innerHTML = '<button><slot></slot></button>'; }} }});</script>"
+	)
+	dom = await measure(
+		page,
+		component + '<div id="onetrust-banner-sdk" style="position: fixed; bottom: 0; width: 100%; height: 100px">'
+		"Wir verwenden Cookies. <wb-button>Alle akzeptieren</wb-button>"
+		"<wb-button><span>Alle ablehnen</span></wb-button></div>",
+		tmp_path,
+		settings,
+	)
+	on_top = {control.name: control.on_top for control in dom.controls}
+	assert on_top == {"Alle akzeptieren": True, "Alle ablehnen": True}
+
+
+async def test_slotted_button_takes_the_background_it_is_drawn_on(
+	page: Page, tmp_path: Path, settings: WebComplySettings
+) -> None:
+	dom = await measure(
+		page,
+		'<div id="onetrust-banner-sdk" style="position: fixed; bottom: 0; width: 100%; height: 100px;'
+		' background: rgb(255, 255, 255)">Wir verwenden Cookies. '
+		'<x-panel><button style="background: none">Alle ablehnen</button></x-panel></div>'
+		'<script>document.querySelector("x-panel").attachShadow({ mode: "open" }).innerHTML ='
+		' \'<div id="panel" style="background: rgb(9, 9, 9); opacity: 0.5"><slot></slot></div>\';</script>',
+		tmp_path,
+		settings,
+	)
+	[reject] = dom.controls
+	assert (reject.background_color, reject.background_from) == ("rgb(9, 9, 9)", "div#panel")
+	assert reject.opacity == pytest.approx(0.5)
+
+
 async def test_banner_in_a_closed_shadow_root(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
 	dom = await measure(
 		page,

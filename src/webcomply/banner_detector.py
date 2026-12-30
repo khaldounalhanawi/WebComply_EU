@@ -68,7 +68,13 @@ ACCESSIBILITY_TIMEOUT_S = 5.0  # per frame: a frame that can't give its tree in 
 DEEP_MAX_SHARE = 0.6  # a banner in the page flow covers at most 60% of the viewport
 DEEP_MAX_TEXT_CHARS = 3000  # and has at most this much text
 
-KEYWORD_ARGS = {"topic": TOPIC_WORDS, "answer": ANSWER_WORDS, "textChars": TEXT_CHARS}
+KEYWORD_ARGS = {
+	"topic": TOPIC_WORDS,
+	"answer": ANSWER_WORDS,
+	"textChars": TEXT_CHARS,
+	"maxShare": DEEP_MAX_SHARE,
+	"maxTextChars": DEEP_MAX_TEXT_CHARS,
+}
 
 
 class FoundBanner(NamedTuple):
@@ -93,7 +99,31 @@ def build_hit(found: dict[str, Any], **fields: Any) -> BannerHit:
 	)
 
 
-async def find_by_selectors(cdp: CDPSession, want_hidden: bool = False) -> FoundBanner | None:
+def find_child_frame(page: Page, iframe: dict[str, str]) -> Frame | None:
+	"""The frame of an iframe element in the page, by its name or id
+	(Playwright's `frame.name`), else by its address."""
+	children = [frame for frame in page.frames if frame.parent_frame == page.main_frame and not frame.is_detached()]
+	for frame in children:
+		if iframe["name"] and frame.name == iframe["name"]:
+			return frame
+	for frame in children:
+		if iframe["src"] and frame.url == iframe["src"]:
+			return frame
+	return None
+
+
+def enter_iframe(page: Page, hit: BannerHit, node: int | None, iframe: dict[str, str] | None) -> FoundBanner:
+	"""A known tool's selector or rule can name the iframe that holds
+	the banner (Sourcepoint): then the banner is in that frame, so 8a
+	reads the frame's buttons instead of the page's."""
+	if iframe is None:
+		return FoundBanner(hit, node)
+	frame = find_child_frame(page, iframe)
+	frame_url = frame.url if frame is not None else iframe["src"]
+	return FoundBanner(hit.model_copy(update={"frame_url": frame_url}), None)
+
+
+async def find_by_selectors(page: Page, cdp: CDPSession, want_hidden: bool = False) -> FoundBanner | None:
 	"""The first known consent tool's banner that is on the screen,
 	searched in the page (and its open shadow roots). `want_hidden`
 	(N2): the first one that is in the page code but not on the
@@ -103,7 +133,7 @@ async def find_by_selectors(cdp: CDPSession, want_hidden: bool = False) -> Found
 	if found is None:
 		return None
 	hit = build_hit(found, method="cmp_selector", cmp=found["cmp"], selector=found["selector"])
-	return FoundBanner(hit, node)
+	return enter_iframe(page, hit, node, found["iframe"])
 
 
 async def read_iframe_box(frame: Frame) -> dict[str, float] | None:
@@ -180,7 +210,7 @@ async def find_by_cmp_rules(page: Page, cdp: CDPSession, cmp_rules: CmpRules) ->
 	found, node = await evaluate_on_page(cdp, CMP_RULES_JS, args)
 	if found is not None:
 		hit = build_hit(found, method="cmp_rule", found_by="cmp_rules", cmp=found["rule"], selector=found["selector"])
-		return FoundBanner(hit, node)
+		return enter_iframe(page, hit, node, found["iframe"])
 	look = partial(find_rule_in_iframe, rules=cmp_rules.frame_rules)
 	return await search_iframes(page, look)
 
@@ -188,8 +218,7 @@ async def find_by_cmp_rules(page: Page, cdp: CDPSession, cmp_rules: CmpRules) ->
 async def find_by_deep_search(cdp: CDPSession) -> FoundBanner | None:
 	"""Node 6 step 2: a banner in the page flow (see `DEEP_SEARCH_JS`
 	in `banner_scripts.py`), in the page and its open shadow roots."""
-	args = {**KEYWORD_ARGS, "maxShare": DEEP_MAX_SHARE, "maxTextChars": DEEP_MAX_TEXT_CHARS}
-	found, node = await evaluate_on_page(cdp, DEEP_SEARCH_JS, args)
+	found, node = await evaluate_on_page(cdp, DEEP_SEARCH_JS, KEYWORD_ARGS)
 	if found is None:
 		return None
 	return FoundBanner(build_hit(found, method="keywords", found_by="deep_search"), node)
@@ -224,7 +253,7 @@ async def find_banner(
 	open (it was navigating) counts as nothing found; a closed page
 	raises."""
 	try:
-		found = await find_by_selectors(cdp)
+		found = await find_by_selectors(page, cdp)
 		if found is None:
 			found = await find_by_keywords(page, cdp)
 		if found is None and deep and cmp_rules is not None:
@@ -268,12 +297,12 @@ async def check_for_banner(
 		await asyncio.sleep(POLL_INTERVAL_S)
 
 
-async def find_hidden_banner(cdp: CDPSession) -> BannerHit | None:
+async def find_hidden_banner(page: Page, cdp: CDPSession) -> BannerHit | None:
 	"""N2: a banner in the page code that is not on the screen: a
 	known tool's element, or a floating element with cookie words and
 	a consent button, in the page and its open shadow roots (not in
 	iframes)."""
-	found = await find_by_selectors(cdp, want_hidden=True)
+	found = await find_by_selectors(page, cdp, want_hidden=True)
 	if found is not None:
 		return found.hit
 	args = {**KEYWORD_ARGS, "wholeDocument": False, "wantHidden": True}
@@ -316,7 +345,7 @@ async def record_banner_page(
 		screenshot = await take_screenshot(page, timeout_s)
 		search.screenshot_file = write_screenshot(screenshot, scan_dir, BANNER_SCREENSHOT)
 	else:
-		search.hidden_banner = await find_hidden_banner(cdp)
+		search.hidden_banner = await find_hidden_banner(page, cdp)
 	search.accessibility_files = await save_accessibility(page, scan_dir)
 
 

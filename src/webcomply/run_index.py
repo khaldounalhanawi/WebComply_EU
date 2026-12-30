@@ -15,6 +15,7 @@ RUNS_DIR = "runs"  # inside the scans folder: `scans/runs/<run_id>.json`
 PING_STEP = "startup check"
 GATE_STEP = "gate V5"
 VISION_STEP = "vision check V6"
+BUTTON_STEP = "button meanings 8a"
 
 # A site's status in the index: the verdict's status, or `aborted` (the person typed `abort` during the captcha wait;
 # the site has no folder and no result, and is listed here only).
@@ -118,7 +119,7 @@ def add_llm_usage(rows: list[LlmStepUsage], new: LlmStepUsage) -> None:
 
 def list_site_usage(record: ScanRecord) -> list[LlmStepUsage]:
 	"""The LLM calls the site's record holds, per step and model: the
-	gate on every look, and the vision check."""
+	gate on every look, the vision check and the button LLM."""
 	gates = [record.gate]
 	if record.captcha is not None:
 		gates.extend([record.captcha.first_gate, record.captcha.reload_gate])
@@ -132,6 +133,9 @@ def list_site_usage(record: ScanRecord) -> list[LlmStepUsage]:
 	vision = record.banner.vision if record.banner is not None else None
 	if vision is not None:
 		add_llm_usage(rows, LlmStepUsage(step=VISION_STEP, model=vision.model, calls=1, usage=vision.usage))
+	button_call = record.first_layer.button_llm if record.first_layer is not None else None
+	if button_call is not None:
+		add_llm_usage(rows, LlmStepUsage(step=BUTTON_STEP, model=button_call.model, calls=1, usage=button_call.usage))
 	return rows
 
 

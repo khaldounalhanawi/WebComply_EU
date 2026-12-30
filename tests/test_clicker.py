@@ -23,6 +23,23 @@ def make_banner(reject_onclick: str = REMOVE_BANNER) -> str:
 	)
 
 
+def make_component_banner(mode: str, label: str, cover: str = "") -> str:
+	"""A OneTrust-like banner whose buttons are web components: the
+	real <button> sits in the component's shadow root (`mode`) and
+	shows the page's `label` through a <slot>, as on mercedes-benz.de.
+	Its reject button removes the banner."""
+	component = (
+		"<script>customElements.define('wb-button', class extends HTMLElement { constructor() { super();"
+		f" this.attachShadow({{ mode: '{mode}' }}).innerHTML ="
+		" '<button style=\"padding: 10px 20px\"><slot></slot></button>'; } });</script>"
+	)
+	return (
+		component + '<div id="onetrust-banner-sdk" style="position: fixed; bottom: 0; left: 0; right: 0;'
+		' height: 120px; background: white"><p>Wir verwenden Cookies.</p><wb-button>Alle akzeptieren</wb-button>'
+		f'<wb-button onclick="{REMOVE_BANNER}">{label}</wb-button></div>' + cover
+	)
+
+
 @pytest.fixture
 async def page(browser: Browser) -> AsyncGenerator[Page]:
 	context = await browser.new_context(viewport={"width": 1366, "height": 768})
@@ -118,6 +135,34 @@ async def test_reject_in_a_closed_shadow_root(page: Page, tmp_path: Path, settin
 	action_log = await search_and_click(page, tmp_path, settings)
 	assert action_log.actions[0].method == "coordinates"
 	assert action_log.banner_closed is True
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("mode", ["open", "closed"])
+@pytest.mark.parametrize("label", ["Alle ablehnen", "<span>Alle ablehnen</span>"])
+async def test_reject_in_a_web_component_with_a_slot(
+	page: Page, tmp_path: Path, settings: WebComplySettings, mode: str, label: str
+) -> None:
+	await page.set_content(make_component_banner(mode, label))
+	action_log = await search_and_click(page, tmp_path, settings)
+	(action,) = action_log.actions
+	assert (action.target, action.method, action.clicked, action.error) == ("Alle ablehnen", "coordinates", True, None)
+	assert action_log.banner_closed is True
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("mode", ["open", "closed"])
+async def test_covered_reject_in_a_web_component_is_not_clicked(
+	page: Page, tmp_path: Path, settings: WebComplySettings, mode: str
+) -> None:
+	cover = '<div style="position: fixed; inset: 0; z-index: 99"></div>'
+	await page.set_content(make_component_banner(mode, "<span>Alle ablehnen</span>", cover))
+	action_log = await search_and_click(page, tmp_path, settings)
+	(action,) = action_log.actions
+	assert not action.clicked
+	assert action.error is not None
+	assert "would not reach it" in action.error
+	assert await page.locator("#onetrust-banner-sdk").count() == 1
 
 
 @pytest.mark.browser
