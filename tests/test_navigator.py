@@ -7,8 +7,8 @@ from playwright.async_api import Browser, Page
 
 from webcomply.banner_detector import search_for_banner
 from webcomply.config import WebComplySettings
-from webcomply.navigator import measure_first_layer, read_meaning
-from webcomply.records import BannerHit, BannerSearch, BoundingBox, VisionResult
+from webcomply.navigator import describe_settings_target, measure_first_layer, read_meaning
+from webcomply.records import BannerHit, BannerSearch, BoundingBox, SettingsTarget, VisionResult
 
 ONETRUST_BANNER = (
 	'<nav><a href="/shop">Shop</a> <a href="/settings">Einstellungen</a></nav>'
@@ -32,6 +32,21 @@ ONETRUST_BANNER = (
 		("Weiter ohne Einwilligung", "reject"),
 		("Continue without accepting", "reject"),
 		("Don’t accept", "reject"),  # curly apostrophe
+		("Alle nicht notwendigen Cookies ablehnen", "reject"),
+		("Reject additional cookies", "reject"),
+		("CONTINUE WITHOUT ACCEPTING", "reject"),
+		("Nur technisch notwendige", "reject"),
+		("Accept additional cookies", "accept"),
+		("Accept and Close", "accept"),
+		("Einstellungen ändern >", "settings"),  # punctuation at the ends is trimmed
+		("Entscheidungen verwalten", "settings"),
+		("Cookie-Präferenzen festlegen", "settings"),
+		("AKTIVIEREN", "other"),  # EDEKA's accept: left to the button LLM, not guessed
+		("Speichern von oder Zugriff auf Informationen auf einem Endgerät", "other"),  # a purpose, not save
+		("Mit diesem Button wird der Dialog geschlossen. Nur notwendige Cookies", "other"),  # a sentence
+		("& Cookie Policy", "privacy"),
+		("Learn more about our cookie policy", "privacy"),  # the privacy list matches anywhere
+		("Impressum", "privacy"),
 		("Cookies verbieten", "reject"),  # BMW
 		("Cookies untersagen", "reject"),
 		("Zurückweisen", "reject"),
@@ -56,7 +71,7 @@ ONETRUST_BANNER = (
 		("Save my choices", "save"),
 		("Cookie-Einstellungen", "settings"),
 		("Manage options", "settings"),
-		("Klicken Sie hier, um mehr Auswahlmöglichkeiten anzuzeigen", "settings"),
+		("Klicken Sie hier, um mehr Auswahlmöglichkeiten anzuzeigen", "other"),  # a sentence: left to the button LLM
 		("Datenschutz-Einstellungen", "settings"),  # a privacy word, but it opens the settings
 		("Alle akzeptieren", "accept"),
 		("Accept all cookies", "accept"),
@@ -94,7 +109,7 @@ async def page(browser: Browser) -> AsyncGenerator[Page]:
 			"accept",
 		),
 		("Cookie-Einstellungen", "", "settings"),  # an icon: no text, so its name
-		("Mehr Optionen anzeigen", "Weiter", "settings"),  # the text matches no list, so its name
+		("Mehr Optionen anzeigen", "Weiter", "other"),  # it shows text, so its name is not read
 	],
 )
 def test_button_meaning_from_its_text_first(name: str, text: str, meaning: str) -> None:
@@ -246,7 +261,8 @@ async def test_first_layer_in_a_closed_shadow_root(page: Page, tmp_path: Path, s
 		'<script>document.getElementById("host").attachShadow({ mode: "closed" }).innerHTML = `'
 		'<section aria-label="Cookie-Zustimmung" style="position: fixed; bottom: 0; left: 383px; width: 600px;'
 		' height: 200px">Wir verwenden Cookies. <button>Alle akzeptieren</button><button>Alle ablehnen</button>'
-		'<a href="#" aria-label="Klicken Sie hier, um mehr Auswahlmöglichkeiten anzuzeigen">Mehr</a></section>`;'
+		'<a href="#" aria-label="Klicken Sie hier, um mehr Auswahlmöglichkeiten anzuzeigen">Mehr Optionen</a>'
+		"</section>`;"
 		"</script>"
 	)
 	search, banner_node_id = await search_for_banner(page, tmp_path, settings)
@@ -435,3 +451,88 @@ async def test_page_code_is_not_read_when_the_tree_has_reject_and_settings(
 	)
 	found = await read_found(page, tmp_path, settings)
 	assert [found_in for _, _, found_in in found] == ["tree", "tree", "tree"]
+
+
+async def find_settings_target(page: Page, tmp_path: Path, settings: WebComplySettings) -> SettingsTarget | None:
+	search, banner_node_id = await search_for_banner(page, tmp_path, settings)
+	layer, handles = await measure_first_layer(page, search, banner_node_id)
+	layer = await describe_settings_target(page, layer, handles, search.hit)
+	assert layer is not None
+	return layer.settings_target
+
+
+@pytest.mark.browser
+async def test_settings_button_is_described_for_the_settings_layer(
+	page: Page, tmp_path: Path, settings: WebComplySettings
+) -> None:
+	await page.set_content(
+		ONETRUST_BANNER.replace(
+			"<button>Cookie-Einstellungen</button>",
+			'<button id="onetrust-pc-btn-handler" class="cookie-setting-link">Cookie-Einstellungen</button>',
+		)
+	)
+	target = await find_settings_target(page, tmp_path, settings)
+	assert target is not None
+	assert (target.role, target.name, target.text) == ("button", "Cookie-Einstellungen", "Cookie-Einstellungen")
+	assert (target.frame_name, target.frame_url) == (None, None)
+	assert (target.banner_found_by, target.banner_cmp) == ("detector", "OneTrust")
+	assert target.banner_selector is not None
+	assert (target.tag, target.element_id, target.classes) == (
+		"button",
+		"onetrust-pc-btn-handler",
+		["cookie-setting-link"],
+	)
+	assert target.href is None
+
+
+@pytest.mark.parametrize(
+	("href", "kept"),
+	[
+		("https://example.com/cookie-settings", "https://example.com/cookie-settings"),
+		("#", None),
+		("javascript:void(0)", None),
+	],
+)
+@pytest.mark.browser
+async def test_settings_link_keeps_only_a_real_address(
+	page: Page, tmp_path: Path, settings: WebComplySettings, href: str, kept: str | None
+) -> None:
+	await page.set_content(
+		ONETRUST_BANNER.replace("<button>Cookie-Einstellungen</button>", f'<a href="{href}">Cookie-Einstellungen</a>')
+	)
+	target = await find_settings_target(page, tmp_path, settings)
+	assert target is not None
+	assert (target.role, target.tag, target.href) == ("link", "a", kept)
+
+
+@pytest.mark.browser
+async def test_settings_button_on_the_screen_is_chosen(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
+	await page.set_content(
+		ONETRUST_BANNER.replace(
+			"<button>Cookie-Einstellungen</button>",
+			'<button style="position: absolute; left: -2000px">Einstellungen verwalten</button>'
+			"<button>Cookie-Einstellungen</button>",
+		)
+	)
+	target = await find_settings_target(page, tmp_path, settings)
+	assert target is not None
+	assert target.name == "Cookie-Einstellungen"
+
+
+@pytest.mark.browser
+async def test_no_settings_button_means_no_target(page: Page, tmp_path: Path, settings: WebComplySettings) -> None:
+	await page.set_content(ONETRUST_BANNER.replace("<button>Cookie-Einstellungen</button>", ""))
+	assert await find_settings_target(page, tmp_path, settings) is None
+
+
+@pytest.mark.browser
+async def test_settings_link_in_an_iframe_names_its_frame(
+	page: Page, tmp_path: Path, settings: WebComplySettings
+) -> None:
+	await page.set_content(SOURCEPOINT_IFRAME)
+	await page.wait_for_function("document.querySelector('iframe').contentDocument.body?.innerText")
+	target = await find_settings_target(page, tmp_path, settings)
+	assert target is not None
+	assert (target.role, target.name, target.tag, target.href) == ("link", "Einstellungen", "a", None)
+	assert (target.frame_name, target.frame_url) == ("sp_message_iframe_1", "about:srcdoc")
+	assert target.banner_cmp == "Sourcepoint"

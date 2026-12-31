@@ -235,13 +235,16 @@ class BannerButton(BaseModel):
 	found_in: Literal["tree", "page_code"] = "tree"
 
 
+# detector: the quick check (node 5); cmp_rules: autoconsent's rules (node 6 step 1); deep_search: node 6 step 2;
+# accessibility_tree: node 6 step 3. llm_vision: the vision check (node 7), when nothing else found one
+FoundBy = Literal["detector", "cmp_rules", "deep_search", "accessibility_tree", "llm_vision"]
+
+
 class BannerHit(BaseModel):
 	"""A consent banner seen on the screen (node 5; later also node 6
 	and node 7)."""
 
-	# detector: the quick check (node 5); cmp_rules: autoconsent's rules (node 6 step 1); deep_search: node 6 step 2;
-	# accessibility_tree: node 6 step 3. llm_vision: the vision check (node 7), when nothing else found one
-	found_by: Literal["detector", "cmp_rules", "deep_search", "accessibility_tree", "llm_vision"]
+	found_by: FoundBy
 	# a known consent tool's selector, an autoconsent rule, cookie words + a consent button (in the page's code or in
 	# Chromium's accessibility tree), or the vision LLM
 	method: Literal["cmp_selector", "cmp_rule", "keywords", "accessibility_tree", "vision"]
@@ -411,6 +414,24 @@ class LayerButton(BaseModel):
 	found_in: Literal["tree", "page_code"] = "tree"  # see `BannerButton.found_in`
 
 
+class SettingsTarget(BaseModel):
+	"""The first layer's settings button as 8a matched it, so 8d can
+	find it again in a fresh context."""
+
+	role: str  # `button` or `link`
+	name: str  # its accessible name
+	text: str = ""  # the text it shows
+	frame_name: str | None = None  # the iframe's name, else its id; None: the page itself
+	frame_url: str | None = None  # the iframe's address; None: the page itself
+	banner_found_by: FoundBy  # the banner's anchor: what found it, and the known tool's selector or rule if one did
+	banner_cmp: str | None = None
+	banner_selector: str | None = None
+	tag: str | None = None  # None: the element could not be read
+	element_id: str | None = None
+	classes: list[str] = []
+	href: str | None = None  # only a real link to another page (http or https, not `#` on the same page)
+
+
 class FirstLayer(BaseModel):
 	"""The banner's first layer before any click: its buttons and
 	links, and what each one does (node 8a)."""
@@ -422,6 +443,7 @@ class FirstLayer(BaseModel):
 	error: str | None = None  # why the layer could not be read
 	# asked when the label lists found no reject or no settings button, about the buttons no list knew
 	button_llm: ButtonCall | None = None
+	settings_target: SettingsTarget | None = None  # None: no settings button, so C6 is N/A
 
 
 class ControlStyle(BaseModel):
@@ -535,6 +557,30 @@ class ActionLog(BaseModel):
 	reload: ReloadStep | None = None  # only when the reject click closed the banner (node 8c)
 
 
+class SettingsLayer(BaseModel):
+	"""The settings layer, opened in a fresh context after the reject
+	path (node 8d). Never touches the reject path's facts."""
+
+	target: SettingsTarget  # the settings button 8a described
+	started_at: datetime  # UTC, after the pause
+	loaded_url: str  # the site's address, or the settings link's when it leads to another page
+	final_url: str | None = None  # after redirects
+	status: int | None = None  # HTTP status of the loaded document
+	gate: GateResult | None = None  # the gate's plain checks (V1–V4, no LLM); not valid: the layer was not reached
+	# recorded: found again by its recorded role and name; href: its link loaded directly (no click); full_search: the
+	# banner search and 8a once more; None: not found
+	matched_by: Literal["recorded", "href", "full_search"] | None = None
+	click: NavAction | None = None  # None: no button to click, or its link was loaded directly
+	# what the click opened, within 3 s: a new or changed dialog (or banner), a new iframe, a new page; none: nothing
+	opened_as: Literal["dialog", "iframe", "navigation", "none"] | None = None
+	layer_frame_url: str | None = None  # the iframe the layer is in; None: the page itself
+	screenshot_file: str | None = None  # the screen with the layer open
+	har_file: str | None = None  # this context's own network recording
+	downloads: list[DownloadEntry] = []  # files the site tried to send in this context
+	popups: list[PopupEntry] = []  # popups it tried to open in this context
+	error: str | None = None  # e.g. "settings layer not reached: …"
+
+
 class ScanRecord(BaseModel):
 	"""The facts of one scan, written to `scan_record.json` and sealed
 	by node 13. Nodes 1–12 add their own fields; judgments (verdict,
@@ -554,6 +600,7 @@ class ScanRecord(BaseModel):
 	banner_dom: BannerDom | None = None  # set only when the first layer was read (node 10a)
 	snapshots: list[NetworkSnapshot] = []  # in the order taken (node 11); none without a first layer to click on
 	action_log: ActionLog | None = None  # set only when the first layer was read (nodes 8b, 9)
+	settings_layer: SettingsLayer | None = None  # set only when the first layer had a settings button (node 8d)
 
 
 # The verdict on a scan (node 4, later node 15). Not a fact: it lives in `result.json`, outside the seal.

@@ -29,9 +29,10 @@ from webcomply.human_captcha import (
 )
 from webcomply.inconclusive import build_inconclusive
 from webcomply.loader import load_site, log_first_look
-from webcomply.navigator import measure_first_layer
+from webcomply.navigator import describe_settings_target, measure_first_layer
 from webcomply.records import BannerSearch, FirstLook, GateResult, LlmStepUsage, ScanRecord
 from webcomply.run_index import RejectedLine, RunIndex, add_aborted_site, add_site, end_run, start_run
+from webcomply.settings_layer import open_settings_layer
 from webcomply.snapshot import log_snapshot, take_network_snapshot, take_snapshot
 from webcomply.urls import find_site_domain
 from webcomply.vision import run_vision_check
@@ -106,7 +107,8 @@ async def handle_valid_page(session: BrowserSession, record: ScanRecord, setup: 
 
 	record.banner, banner_node_id = await detect_banner(page, record.first_look, scan_dir, setup)
 	first_layer, handles = await measure_first_layer(page, record.banner, banner_node_id)
-	record.first_layer, handles = await read_unknown_buttons(first_layer, handles, record.banner, setup.button_agent)
+	first_layer, handles = await read_unknown_buttons(first_layer, handles, record.banner, setup.button_agent)
+	record.first_layer = await describe_settings_target(page, first_layer, handles, record.banner.hit)
 	record.banner_dom = await measure_banner_dom(page, handles, scan_dir)
 	if handles is None:
 		return
@@ -175,8 +177,9 @@ def finish_site(
 
 async def scan(url: str, setup: ScannerSetup, browser: Browser) -> ScanRecord:
 	"""Scan one clean URL (see `urls.clean_url`) in a fresh context of
-	the shared `browser`: first look, gate (node 2), and on a valid
-	page nodes 5–12 while it is still open. Always writes
+	the shared `browser`: first look, gate (node 2), on a valid page
+	nodes 5–12 while it is still open, then the settings layer in a
+	fresh context (8d). Always writes
 	`scan_record.json`; the site is finished by the caller
 	(`scan_multiple`)."""
 	session = None
@@ -196,6 +199,9 @@ async def scan(url: str, setup: ScannerSetup, browser: Browser) -> ScanRecord:
 				pass  # nothing to do while the page is open
 
 		await save_downloads(session.recorder, record.scan_dir, FIRST_LOOK_FILES.har_prefix)
+		await session.close()  # writes the reject path's HAR before 8d opens its own context
+		session = None
+		record.settings_layer = await open_settings_layer(browser, record, setup)
 
 		log.info("scan %s finished", record.scan_id)
 	finally:
@@ -266,13 +272,15 @@ async def revisit_captcha_site(
 async def handle_captcha_site(
 	record: ScanRecord, setup: ScannerSetup, browser: Browser, prompter: CaptchaPrompter, run: RunIndex
 ) -> bool:
-	"""Reload and finish one captcha site of the round. Returns False
+	"""Reload and finish one captcha site of the round, with its
+	settings layer (8d) on a valid page. Returns False
 	when the person typed `abort`: its scan folder is then deleted."""
 	aborted = False
 	token = current_scan_dir.set(record.scan_dir)
 	try:
 		log.info("captcha site %s: loading it again in a fresh context", record.url)
 		await revisit_captcha_site(record, setup, browser, prompter)
+		record.settings_layer = await open_settings_layer(browser, record, setup)
 	except SiteAbortedError:
 		aborted = True
 	finally:

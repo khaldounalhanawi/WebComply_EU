@@ -5,9 +5,9 @@ import pytest
 from playwright.async_api import Browser, Page
 
 from webcomply.banner_detector import search_for_banner
-from webcomply.clicker import click_reject, pick_reject
+from webcomply.clicker import click_reject
 from webcomply.config import WebComplySettings
-from webcomply.navigator import ButtonHandle, measure_first_layer
+from webcomply.navigator import ButtonHandle, measure_first_layer, pick_button
 from webcomply.records import ActionLog, BoundingBox, LayerButton
 
 REMOVE_BANNER = "document.getElementById('onetrust-banner-sdk').remove()"
@@ -65,9 +65,9 @@ def make_handle(name: str, on_screen: bool) -> ButtonHandle:
 def test_reject_on_the_screen_is_picked_first() -> None:
 	below = make_handle("Ablehnen", on_screen=False)
 	shown = make_handle("Nur notwendige", on_screen=True)
-	assert pick_reject([below, shown]) == shown
-	assert pick_reject([below]) == below
-	assert pick_reject([]) is None
+	assert pick_button([below, shown], "reject") == shown
+	assert pick_button([below], "reject") == below
+	assert pick_button([], "reject") is None
 
 
 @pytest.mark.browser

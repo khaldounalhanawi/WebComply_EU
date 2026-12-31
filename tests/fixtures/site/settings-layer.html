@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="de">
+<head><meta charset="utf-8"><title>Settings layer</title></head>
+<body>
+<h1>Ein Shop</h1>
+<!-- The settings button opens a dialog with toggles. ?link: the settings button is a link to /ok.html; ?footer: a
+     second "Cookie-Einstellungen" button far below, outside the banner; ?cover: a transparent layer over the page. -->
+<div id="onetrust-banner-sdk"
+	style="position: fixed; bottom: 0; left: 0; right: 0; height: 120px; background: white">
+	<p>Wir verwenden Cookies.</p>
+	<button id="accept">Alle akzeptieren</button>
+	<button id="reject">Alle ablehnen</button>
+	<button id="onetrust-pc-btn-handler" class="cookie-setting-link">Cookie-Einstellungen</button>
+</div>
+<div id="onetrust-pc-sdk" role="dialog" aria-label="Datenschutz-Präferenzen" hidden
+	style="position: fixed; top: 50px; left: 200px; width: 600px; height: 400px; background: white">
+	<label><input type="checkbox" checked disabled> Unbedingt erforderlich</label>
+	<label><input type="checkbox" checked> Statistik</label>
+	<label><input type="checkbox"> Marketing</label>
+	<button>Auswahl speichern</button>
+</div>
+<script>
+	const params = new URLSearchParams(location.search);
+	const settings = document.getElementById("onetrust-pc-btn-handler");
+	settings.onclick = () => { document.getElementById("onetrust-pc-sdk").hidden = false; };
+	document.getElementById("reject").onclick = () => document.getElementById("onetrust-banner-sdk").remove();
+	if (params.has("link")) {
+		const link = document.createElement("a");
+		link.href = "/ok.html";
+		link.textContent = "Cookie-Einstellungen";
+		settings.replaceWith(link);
+	}
+	if (params.has("footer")) {
+		const footer = document.createElement("footer");
+		footer.style.marginTop = "2000px";
+		footer.innerHTML = '<button class="footer-link">Cookie-Einstellungen</button>';
+		document.body.append(footer);
+	}
+	if (params.has("cover")) {
+		const cover = document.createElement("div");
+		cover.style.cssText = "position: fixed; inset: 0; z-index: 10";
+		document.body.append(cover);
+	}
+</script>
+</body>
+</html>

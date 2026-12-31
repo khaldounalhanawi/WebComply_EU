@@ -346,6 +346,18 @@ READ_CLICKABLE_JS = """(element) => {
 }"""
 
 
+# The settings button's element as 8d needs it to find it again; `href` only for a real link to another page.
+READ_TARGET_JS = """(element) => {
+	const sameDocument = element.href && element.href.split("#")[0] === location.href.split("#")[0];
+	const isLink = element.matches("a[href]") && /^https?:$/.test(element.protocol) && !sameDocument;
+	return {
+		tag: element.tagName.toLowerCase(),
+		element_id: element.id || null,
+		classes: [...element.classList].slice(0, 10),
+		href: isLink ? element.href : null,
+	};
+}"""
+
 # Shared by the DOM measurement's scripts and the click (8b). A web component shows the page's own elements and text
 # through its <slot>s, so what is drawn inside an element is not always inside it in the page code: `parentOf` is the
 # parent as drawn (the slot an element is shown in, else its parent, across a shadow root's boundary; a slot in a

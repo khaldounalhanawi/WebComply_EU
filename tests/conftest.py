@@ -43,6 +43,7 @@ class FixtureSiteHandler(SimpleHTTPRequestHandler):
 	on purpose."""
 
 	seen_paths: set[str] = set()  # for `/challenge-once`, shared by all requests of the test run
+	visits: dict[str, int] = {}  # for `/settings-blocks-third`, shared like `seen_paths`
 
 	def __init__(self, *args, **kwargs) -> None:
 		super().__init__(*args, directory=str(SITE_DIR), **kwargs)
@@ -80,6 +81,8 @@ class FixtureSiteHandler(SimpleHTTPRequestHandler):
 			self.send_page(CHALLENGE_PAGE + '<a id="solve" href="/captcha-solved">I am human</a>', status=403)
 		elif self.path.startswith("/real-page"):  # sets its own cookie a little later, like a tracker script
 			self.send_page(REAL_PAGE)
+		elif self.path.startswith("/settings-blocks-third"):  # the settings page twice (load, reload), then 403
+			self.send_blocked_third_visit()
 		elif self.path.startswith("/blocks-on-reload"):  # the reject-store page, then 403 like Akamai's block page
 			self.send_blocked_on_reload()
 		elif self.path == "/error-page":  # an error page that still answers 200
@@ -118,6 +121,16 @@ class FixtureSiteHandler(SimpleHTTPRequestHandler):
 			return
 		self.seen_paths.add(self.path)
 		self.send_page(CHALLENGE_PAGE, status=403)
+
+	def send_blocked_third_visit(self) -> None:
+		self.visits[self.path] = self.visits.get(self.path, 0) + 1
+		if self.visits[self.path] > 2:
+			self.send_page("<h1>Access Denied</h1><p>You don't have permission to access this server.</p>", 403)
+			return
+		self.send_response(200)
+		self.send_header("Content-Type", "text/html; charset=utf-8")
+		self.end_headers()
+		self.wfile.write((SITE_DIR / "settings-layer.html").read_bytes())
 
 	def send_blocked_on_reload(self) -> None:
 		if self.path in self.seen_paths:

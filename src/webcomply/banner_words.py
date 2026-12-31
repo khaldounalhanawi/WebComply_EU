@@ -7,49 +7,55 @@ ANSWER_WORDS = (
 	r"|refuse|got it|accepter|refuser)\b"
 )
 
-# What a banner's button or link does, read from its accessible name (EN / DE, lowercase, single spaces), for the
-# navigator (node 8). The navigator checks them in this order and the first match wins, so "Nur notwendige
-# akzeptieren" is a reject and "Auswahl erlauben" (Cookiebot: confirm the boxes ticked in the banner) is a save, not an
-# accept.
+# What a banner's button or link does (EN / DE), for the navigator (node 8a). Tight on purpose (user, 2026-12-31): a
+# label counts only when the whole label fits, after lowercasing, joining spaces and trimming punctuation at its ends,
+# so "AKTIVIEREN" named "… Datenschutz-Einstellungen akzeptieren" is no settings button. Anything else is `other`, and
+# the button LLM is asked when the lists leave a doubt: a wrong meaning is acted on, an unknown one is asked about.
+# Only the privacy list matches anywhere in a label: a privacy link is never clicked.
 REJECT_LABELS = (
-	r"\b(reject|decline|deny|refuse|disagree|disallow|opt[ -]?out)",
-	r"\b(do not|don't) (accept|agree|consent|allow)\b",
-	r"\bno,? thanks?( you)?\b",
-	r"\bblock\b",
-	r"\bcontinue without\b",
-	r"\bwithout (accepting|consent|cookies|tracking)\b",
-	r"\bonly( (allow|accept|use))?( (strictly|technically))? (necessary|essential|required|needed|functional)\b",
-	r"\b(strictly )?(necessary|essential|required|functional)( cookies)? only\b",
-	r"\b(ablehnen|verweigern|verbieten|untersagen|zurückweisen|widersprechen)",
-	r"\blehne\b.*\bab\b",
-	r"\bnicht (einverstanden|zustimmen|akzeptieren|annehmen|einwilligen|erlauben|zulassen|gestatten)\b",
-	r"\b(stimme nicht zu|willige nicht ein)\b",
-	r"\bnein,? danke\b",
-	r"\b(weiter|fortfahren) ohne\b",
-	r"\bohne (einwilligung|zustimmung|cookies|tracking)\b",
-	r"\bkeine (cookies|einwilligung|zustimmung)\b",
-	r"\bnur( die)?( technisch)? (notwendige|erforderliche|essenzielle|essentielle|benötigte|nötige|funktionale)",
-	r"\b(notwendige|erforderliche|essenzielle|essentielle)n?( cookies)? (akzeptieren|zulassen|erlauben|verwenden)\b",
+	r"^(alle |alles )?((nicht (unbedingt )?(notwendigen?|erforderlichen?)|optionalen?|zusätzlichen?) )?"
+	r"(cookies )?ablehnen$",
+	r"^nur (technisch |unbedingt )?(notwendige|erforderliche|essenzielle|essentielle|funktionale)"
+	r"( cookies| technologien)?( (akzeptieren|zulassen|erlauben|verwenden))?$",
+	r"^(reject|decline|deny|refuse|disallow|block)( all)?( (optional|additional|non-essential|non-necessary))?"
+	r"( cookies)?$",
+	r"^(accept |allow |use )?only (strictly )?(necessary|essential|required|functional)( cookies)?$",
+	r"^(accept |allow |use )?(strictly )?(necessary|essential|required|functional)( cookies)? only$",
+	r"^(continue|browse) without (accepting|consent|cookies)$",
+	r"^(weiter|fortfahren) ohne (einwilligung|zustimmung|cookies)$",
+	r"^ohne (einwilligung|zustimmung|cookies) (weiter|fortfahren)$",
+	r"^(ich )?(lehne ab|bin nicht einverstanden|stimme nicht zu|willige nicht ein)$",
+	r"^nicht (zustimmen|einverstanden|akzeptieren|annehmen|einwilligen|zulassen|erlauben|gestatten)$",
+	r"^((alle |cookies )?(verbieten|untersagen|zurückweisen|widersprechen)|keine cookies)$",
+	r"^(nein,? danke|no,? thanks?( you)?)$",
+	r"^(do not|don't) (accept|agree|consent|allow)$",
 )
 SAVE_LABELS = (
-	r"\b(save|speichern)\b",
-	r"\bconfirm( my)? (choices?|selection|preferences)\b",
-	r"\b(allow|accept) select(ed|ion)\b",
-	r"\bauswahl (erlauben|zulassen|bestätigen|übernehmen|akzeptieren)\b",
+	r"^((meine )?(auswahl|einstellungen|präferenzen) )?(speichern|bestätigen|übernehmen)$",
+	r"^auswahl (erlauben|zulassen|akzeptieren)$",  # Cookiebot: confirms the boxes ticked in the banner
+	r"^(save|confirm)( my)?( (settings|preferences|choices|selection))?$",
+	r"^(allow|accept) selection$",
 )
 SETTINGS_LABELS = (
-	r"\b(settings|preferences|customi[sz]e|manage|options|configure|personali[sz]e|choose|purposes|vendors|details)\b",
-	r"(einstellung|anpassen|verwalten|optionen|konfigur|auswahlmöglichkeit|individuell|präferenz|zwecke)",
-	r"\bmehr auswahl\b",
+	r"^((cookie|datenschutz|privatsphäre|einwilligungs)[- ]?)?(einstellungen|präferenzen|optionen)"
+	r"( (anpassen|ändern|verwalten|festlegen))?$",
+	r"^(auswahl|cookies|entscheidungen) (anpassen|ändern|verwalten)$",
+	r"^anpassen$",
+	r"^(mehr (optionen|auswahl|auswahlmöglichkeiten|einstellungen)|individuelle (datenschutz)?einstellungen)$",
+	r"^((cookies?|privacy|consent) )?(settings|preferences|options)$",
+	r"^(manage|change|customi[sz]e|adjust)( (cookies?|settings|preferences|options|choices|my preferences))?$",
+	r"^more options$",
+	r"^((cookie-?)?details( anzeigen)?|show details)$",
 )
 ACCEPT_LABELS = (
-	r"\b(accept|agree|allow|consent|ok|okay|got it|understood|i understand)\b",
-	r"(akzeptier|annehmen|zustimm|einverstanden|zulassen|erlauben|einwillig|verstanden)",
-	r"\bstimme\b.*\bzu\b",
-	r"\balles klar\b",
+	r"^(alle |alles )?(cookies )?(akzeptieren|annehmen|zulassen|erlauben)( und (weiter|schließen|fortfahren))?$",
+	r"^(accept|allow|agree)( all| to all)?( additional)?( cookies)?( and (continue|close))?$",
+	r"^(ich stimme zu|(alle )?zustimmen( und weiter)?|(ich bin )?einverstanden|einwilligen)$",
+	r"^(ok|okay|got it|verstanden|alles klar|i agree|i accept|understood)$",
 )
 PRIVACY_LABELS = (
-	r"\b(privacy|data protection)\b",
+	r"\b(privacy|data protection|impressum|imprint|legal notice)\b",
 	r"\bcookie[ -]?(policy|notice|statement)\b",
 	r"(datenschutz|cookie[ -]?(richtlinie|erklärung|hinweise))",
 )
+LABEL_ENDS = " .,!:;>›»&*|"  # trimmed from a label's ends: "EINSTELLUNGEN ÄNDERN >", "& Cookie Policy"

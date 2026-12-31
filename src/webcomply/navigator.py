@@ -4,13 +4,21 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Literal, NamedTuple
+from typing import Any, Literal, NamedTuple
 
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Frame, Locator, Page
 
-from webcomply.accessibility_tree import list_code_controls, list_controls, list_descendants
-from webcomply.banner_words import ACCEPT_LABELS, PRIVACY_LABELS, REJECT_LABELS, SAVE_LABELS, SETTINGS_LABELS
+from webcomply.accessibility_tree import list_code_controls, list_controls, list_descendants, run_on_node
+from webcomply.banner_scripts import READ_TARGET_JS
+from webcomply.banner_words import (
+	ACCEPT_LABELS,
+	LABEL_ENDS,
+	PRIVACY_LABELS,
+	REJECT_LABELS,
+	SAVE_LABELS,
+	SETTINGS_LABELS,
+)
 from webcomply.records import (
 	BannerButton,
 	BannerHit,
@@ -19,6 +27,7 @@ from webcomply.records import (
 	ButtonMeaning,
 	FirstLayer,
 	LayerButton,
+	SettingsTarget,
 	VisionResult,
 )
 
@@ -65,13 +74,13 @@ LOGGED_MEANINGS = ("reject", "accept", "settings", "save", "privacy")
 
 def read_meaning(name: str, text: str = "") -> ButtonMeaning:
 	"""What a button or link does, from the label lists: by the text
-	it shows, else by its accessible name; `other` when no list knows
-	either."""
-	for label in (text, name):
-		cleaned = " ".join(label.lower().replace("’", "'").split())
-		for meaning, pattern in LABELS:
-			if cleaned and pattern.search(cleaned):
-				return meaning
+	it shows, by its accessible name only when it shows none (an
+	icon); `other` when no list knows it."""
+	label = text if text.strip(LABEL_ENDS) else name
+	cleaned = " ".join(label.lower().replace("’", "'").split()).strip(LABEL_ENDS)
+	for meaning, pattern in LABELS:
+		if cleaned and pattern.search(cleaned):
+			return meaning
 	return "other"
 
 
@@ -242,6 +251,64 @@ async def measure_first_layer(
 
 	log_first_layer(layer)
 	return layer, handles
+
+
+def pick_button(buttons: list[ButtonHandle], meaning: ButtonMeaning) -> ButtonHandle | None:
+	"""The button with `meaning` to act on: the first one on the
+	screen, else the first one; None when there is none."""
+	matching = [handle for handle in buttons if handle.button.meaning == meaning]
+	on_screen = [handle for handle in matching if handle.button.on_screen]
+	if on_screen:
+		return on_screen[0]
+	return matching[0] if matching else None
+
+
+async def read_target_element(page: Page, element: ElementRef) -> dict[str, Any]:
+	"""Tag, id, classes and real link of a button's element; empty
+	when it is gone from the page."""
+	if isinstance(element, Locator):
+		return await element.evaluate(READ_TARGET_JS, timeout=LOCATE_TIMEOUT_MS)
+	cdp = await page.context.new_cdp_session(page)
+	try:
+		found = await run_on_node(cdp, element, READ_TARGET_JS)
+	finally:
+		await cdp.detach()
+	return found or {}
+
+
+async def describe_settings_target(
+	page: Page, layer: FirstLayer | None, handles: LayerHandles | None, hit: BannerHit | None
+) -> FirstLayer | None:
+	"""8d's start: the first layer with its settings button described
+	(the first one on the screen, else the first), so the settings
+	layer can be opened again in a fresh context; unchanged when there
+	is none."""
+	if layer is None or handles is None or hit is None:
+		return layer
+	settings = pick_button(handles.buttons, "settings")
+	if settings is None:
+		log.info("no settings button on the first layer: the settings layer is not checked")
+		return layer
+
+	button, element = settings
+	in_iframe = handles.frame != page.main_frame
+	try:
+		found = await read_target_element(page, element)
+	except PlaywrightError:
+		found = {}
+	target = SettingsTarget(
+		role=button.role,
+		name=button.name,
+		text=button.text,
+		frame_name=handles.frame.name if in_iframe else None,
+		frame_url=handles.frame_url,
+		banner_found_by=hit.found_by,
+		banner_cmp=hit.cmp,
+		banner_selector=hit.selector,
+		**found,
+	)
+	log.info("settings button for the settings layer: %s '%s'", target.role, target.name)
+	return layer.model_copy(update={"settings_target": target})
 
 
 def log_first_layer(layer: FirstLayer) -> None:

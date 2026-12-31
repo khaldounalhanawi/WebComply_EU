@@ -45,6 +45,8 @@ BEFORE_CLICK_SCREENSHOT = "screenshots/06_before_click.png"  # node 11a, right b
 AFTER_CLICK_SCREENSHOT = "screenshots/07_after_click.png"  # node 8b, once the banner closed or the wait ended
 AFTER_REJECT_SCREENSHOT = "screenshots/08_after_reject.png"  # node 8c, 5 s after the reject click
 AFTER_RELOAD_SCREENSHOT = "screenshots/09_after_reload.png"  # node 8c, 5 s after the reloaded document arrived
+SETTINGS_HAR_PREFIX = "settings-"  # node 8d: the settings layer's own context, `network/settings-attempt-N.har`
+SETTINGS_LAYER_SCREENSHOT = "screenshots/10_settings_layer.png"  # node 8d, with the settings layer open
 # Node 5: the accessibility tree of each frame at the end of the banner search; place is `page` or `frame`.
 ACCESSIBILITY_FILE = "accessibility/{number:02d}_{place}.yaml"
 

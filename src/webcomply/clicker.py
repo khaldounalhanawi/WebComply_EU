@@ -7,7 +7,7 @@ from playwright.async_api import Error as PlaywrightError
 
 from webcomply.accessibility_tree import read_box, read_element, run_on_node
 from webcomply.banner_scripts import REACHES_POINT_JS, READ_ELEMENT_JS
-from webcomply.navigator import ButtonHandle, ElementRef, LayerHandles
+from webcomply.navigator import ButtonHandle, ElementRef, LayerHandles, pick_button
 from webcomply.records import ActionLog, LayerButton, NavAction
 from webcomply.snapshot import save_screenshot
 from webcomply.writer import AFTER_CLICK_SCREENSHOT
@@ -17,16 +17,6 @@ log = logging.getLogger(__name__)
 CLICK_TIMEOUT_MS = 3000  # Playwright's click in an iframe: waits until the button can take a click
 CLOSE_WAIT_MS = 3000  # banners often fade out; well inside the 5 s before the `after_reject` snapshot (8c)
 CLOSE_POLL_MS = 250
-
-
-def pick_reject(buttons: list[ButtonHandle]) -> ButtonHandle | None:
-	"""The reject button to click: the first one on the screen, else
-	the first one; None when the first layer has none."""
-	rejects = [handle for handle in buttons if handle.button.meaning == "reject"]
-	on_screen = [handle for handle in rejects if handle.button.on_screen]
-	if on_screen:
-		return on_screen[0]
-	return rejects[0] if rejects else None
 
 
 async def find_click_point(cdp: CDPSession, backend_id: int) -> tuple[tuple[float, float] | None, str | None]:
@@ -87,6 +77,15 @@ async def click_in_frame(button: LayerButton, locator: Locator) -> NavAction:
 	)  # fmt: skip
 
 
+async def click_button(page: Page, handle: ButtonHandle) -> NavAction:
+	"""Click a button 8a found, one way per place: the mouse at the
+	middle of its DOM node in the page, else Playwright on its
+	iframe's locator."""
+	if isinstance(handle.element, int):
+		return await click_in_page(page, handle.button, handle.element)
+	return await click_in_frame(handle.button, handle.element)
+
+
 async def is_banner_gone(page: Page, handles: LayerHandles, clicked: ElementRef) -> bool:
 	"""Whether the banner is gone or no longer on the screen, by the
 	banner search's own test: its DOM node in the page (for a vision
@@ -125,10 +124,7 @@ async def make_reject_click(
 	screenshot after it."""
 	closed = None
 	error = None
-	if isinstance(reject.element, int):
-		action = await click_in_page(page, reject.button, reject.element)
-	else:
-		action = await click_in_frame(reject.button, reject.element)
+	action = await click_button(page, reject)
 
 	if action.clicked:
 		try:
@@ -148,7 +144,7 @@ async def click_reject(page: Page, handles: LayerHandles, scan_dir: Path, timeou
 	"""Node 8b: click the reject button 8a found on the first layer,
 	see whether the banner closed, and take a screenshot (node 12);
 	the action log (node 9). No click without a reject button."""
-	reject = pick_reject(handles.buttons)
+	reject = pick_button(handles.buttons, "reject")
 	accept_shown = any(handle.button.meaning == "accept" for handle in handles.buttons)
 	if reject is None:
 		action_log = ActionLog(error="no reject button on the first layer")
