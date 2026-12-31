@@ -18,6 +18,9 @@ log = logging.getLogger(__name__)
 LOCALE = "de-DE"
 TIMEZONE = "Europe/Berlin"
 VIEWPORT: ViewportSize = {"width": 1366, "height": 768}
+# A visible window on a Retina screen draws at scale 2 while pages are told 1; an iframe from another site runs in its
+# own process, takes the window's 2 and lays itself out at twice the viewport (cinestar.de: buttons out of reach).
+LAUNCH_ARGS = ["--force-device-scale-factor=1"]
 
 
 class BrowserUnavailableError(RuntimeError):
@@ -68,7 +71,9 @@ async def open_browser(settings: WebComplySettings) -> AsyncGenerator[Browser]:
 	`headless`); close it when the run ends."""
 	async with async_playwright() as playwright:
 		try:
-			browser = await playwright.chromium.launch(headless=settings.headless, chromium_sandbox=settings.sandbox)
+			browser = await playwright.chromium.launch(
+				headless=settings.headless, chromium_sandbox=settings.sandbox, args=LAUNCH_ARGS
+			)
 		except PlaywrightError as error:
 			reason = explain_launch_error(error.message, settings.headless)
 			raise BrowserUnavailableError(reason) from error

@@ -128,3 +128,22 @@ async def test_sandbox_setting_reaches_the_page_processes(
 	assert new_processes
 	sandboxed = ["--no-sandbox" not in command for command in new_processes]
 	assert sandboxed == [sandbox] * len(new_processes)
+
+
+@pytest.mark.browser
+@pytest.mark.skipif(sys.platform != "darwin", reason="needs a screen for a visible window; checked on macOS")
+async def test_visible_window_lays_out_an_iframe_from_another_site_like_the_page(
+	settings: WebComplySettings, site_url: str
+) -> None:
+	"""cinestar.de: on a Retina screen, Sourcepoint's full-window
+	iframe was laid out at twice the window's size, its message
+	centred on the window's corner and its buttons out of reach."""
+	settings.headless = False
+	async with open_browser(settings) as browser:
+		session = await open_session(browser, site_url)
+		await session.page.goto(f"{site_url}/cross-site-frame.html")
+		frame = session.page.frame_locator("#consent")
+		await frame.locator("#reject").click(timeout=3000)
+		frame_size = await frame.locator("body").evaluate("() => [innerWidth, innerHeight]")
+		await session.close()
+	assert frame_size == [1366, 768]

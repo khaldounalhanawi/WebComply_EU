@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html lang="de">
+<body style="margin: 0">
+<h1>Kinoauswahl</h1>
+<!-- A full-window consent iframe from another site, as Sourcepoint draws it (cinestar.de). -->
+<div style="position: fixed; inset: 0; z-index: 9">
+	<iframe id="consent" title="Privacy Manager" style="width: 100%; height: 100%; border: 0"></iframe>
+</div>
+<script>
+	document.getElementById("consent").src = `http://localhost:${location.port}/cross-site-message.html`;
+</script>
+</body>
+</html>
