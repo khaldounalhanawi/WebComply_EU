@@ -118,7 +118,7 @@ async def page(browser: Browser) -> AsyncGenerator[Page]:
 BANNER = (
 	'<div id="onetrust-banner-sdk" style="position: fixed; bottom: 0; left: 0; right: 0; height: 120px;'
 	' background: white"><p>Wir verwenden Cookies.</p><button>Anpassen</button>'
-	"<button onclick=\"document.getElementById('onetrust-banner-sdk').remove()\">Cookies verbieten</button>"
+	"<button onclick=\"document.getElementById('onetrust-banner-sdk').remove()\">Lieber nicht</button>"
 	"<button>Alle akzeptieren</button></div>"
 )
 
@@ -144,7 +144,7 @@ async def test_unknown_reject_is_read_by_the_llm_and_clicked(
 	assert handles.buttons[1].button.meaning == "reject"
 
 	action_log = await click_reject(page, handles, tmp_path, settings.timeout_s)
-	assert action_log.actions[0].target == "Cookies verbieten"
+	assert action_log.actions[0].target == "Lieber nicht"
 	assert action_log.banner_closed is True
 
 
@@ -152,7 +152,7 @@ async def test_unknown_reject_is_read_by_the_llm_and_clicked(
 async def test_no_call_when_reject_and_settings_are_known(
 	page: Page, tmp_path: Path, settings: WebComplySettings
 ) -> None:
-	await page.set_content(BANNER.replace("Cookies verbieten", "Alle ablehnen"))
+	await page.set_content(BANNER.replace("Lieber nicht", "Alle ablehnen"))
 	search, banner_node_id = await search_for_banner(page, tmp_path, settings)
 	layer, handles = await measure_first_layer(page, search, banner_node_id)
 	calls: list[str] = []

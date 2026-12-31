@@ -12,18 +12,23 @@ ANSWER_WORDS = (
 # akzeptieren" is a reject and "Auswahl erlauben" (Cookiebot: confirm the boxes ticked in the banner) is a save, not an
 # accept.
 REJECT_LABELS = (
-	r"\b(reject|decline|deny|refuse|disagree|opt[ -]?out)",
-	r"\b(do not|don't) (accept|agree|consent)\b",
+	r"\b(reject|decline|deny|refuse|disagree|disallow|opt[ -]?out)",
+	r"\b(do not|don't) (accept|agree|consent|allow)\b",
+	r"\bno,? thanks?( you)?\b",
+	r"\bblock\b",
 	r"\bcontinue without\b",
-	r"\bwithout accepting\b",
-	r"\bonly( (allow|accept|use))?( (strictly|technically))? (necessary|essential|required|needed)\b",
-	r"\b(strictly )?(necessary|essential|required)( cookies)? only\b",
-	r"\b(ablehnen|verweigern)",
+	r"\bwithout (accepting|consent|cookies|tracking)\b",
+	r"\bonly( (allow|accept|use))?( (strictly|technically))? (necessary|essential|required|needed|functional)\b",
+	r"\b(strictly )?(necessary|essential|required|functional)( cookies)? only\b",
+	r"\b(ablehnen|verweigern|verbieten|untersagen|zurückweisen|widersprechen)",
 	r"\blehne\b.*\bab\b",
-	r"\bnicht (einverstanden|zustimmen|akzeptieren)\b",
+	r"\bnicht (einverstanden|zustimmen|akzeptieren|annehmen|einwilligen|erlauben|zulassen|gestatten)\b",
+	r"\b(stimme nicht zu|willige nicht ein)\b",
+	r"\bnein,? danke\b",
 	r"\b(weiter|fortfahren) ohne\b",
-	r"\bohne (einwilligung|zustimmung)\b",
-	r"\bnur( die)?( technisch)? (notwendige|erforderliche|essenzielle|essentielle|benötigte|nötige)",
+	r"\bohne (einwilligung|zustimmung|cookies|tracking)\b",
+	r"\bkeine (cookies|einwilligung|zustimmung)\b",
+	r"\bnur( die)?( technisch)? (notwendige|erforderliche|essenzielle|essentielle|benötigte|nötige|funktionale)",
 	r"\b(notwendige|erforderliche|essenzielle|essentielle)n?( cookies)? (akzeptieren|zulassen|erlauben|verwenden)\b",
 )
 SAVE_LABELS = (

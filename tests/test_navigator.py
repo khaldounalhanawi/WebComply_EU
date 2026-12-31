@@ -32,6 +32,25 @@ ONETRUST_BANNER = (
 		("Weiter ohne Einwilligung", "reject"),
 		("Continue without accepting", "reject"),
 		("Don’t accept", "reject"),  # curly apostrophe
+		("Cookies verbieten", "reject"),  # BMW
+		("Cookies untersagen", "reject"),
+		("Zurückweisen", "reject"),
+		("Alle widersprechen", "reject"),
+		("Nicht zulassen", "reject"),  # an accept word, but the reject meaning wins
+		("Nicht erlauben", "reject"),
+		("Ich stimme nicht zu", "reject"),
+		("Ich willige nicht ein", "reject"),
+		("Nein, danke", "reject"),
+		("Ohne Cookies fortfahren", "reject"),
+		("Keine Cookies", "reject"),
+		("Nur funktionale Cookies", "reject"),
+		("No thanks", "reject"),
+		("No, thank you", "reject"),
+		("Don't allow", "reject"),
+		("Disallow all", "reject"),
+		("Block all", "reject"),
+		("Browse without cookies", "reject"),
+		("Functional cookies only", "reject"),
 		("Auswahl erlauben", "save"),  # Cookiebot: an accept word, but it confirms the boxes ticked
 		("Einstellungen speichern", "save"),
 		("Save my choices", "save"),
