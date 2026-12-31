@@ -10,6 +10,7 @@ log = logging.getLogger(__name__)
 # A challenge or error page has little text. A real page that happens to contain the same words is longer.
 SHORT_PAGE_CHARS = 1000
 NEAR_EMPTY_CHARS = 200  # V5u: text alone can't confirm such a page as real
+REAL_PAGE_CHARS = 3000  # block pages with a long explanation reach 1,400 (adidas), and still load tag managers
 LONG_PAGE_CHARS = 5000  # cost saver: V5 is skipped for a long page with normal traffic and no overlay
 NORMAL_THIRD_PARTY_SITES = 3  # challenge and error pages rarely contact more than one or two other sites
 
@@ -156,7 +157,7 @@ def apply_llm_answer(gate: GateResult, llm_call: LlmCallRecord, first_look: Firs
 		return gate.model_copy(update={"llm": llm_call, "gate_unsure": True, "reason": reason})
 	answer = f"{llm_call.label} ({llm_call.short_reason})"
 	if llm_call.label in ("captcha", "blocked", "error"):
-		if looks_real(first_look, SHORT_PAGE_CHARS):  # a label alone can't knock out a real-looking page
+		if looks_real(first_look, REAL_PAGE_CHARS):  # a label alone can't knock out a real-looking page
 			reason = f"{gate.reason}; V5 disagreed: said {answer}, but the page looks real"
 			return gate.model_copy(update={"llm": llm_call, "gate_unsure": True, "rule": "V5u", "reason": reason})
 		status = "captcha" if llm_call.label == "captcha" else "blocked"

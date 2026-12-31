@@ -13,7 +13,7 @@ from pydantic_ai.models.anthropic import AnthropicModelSettings
 from pydantic_ai.usage import RunUsage
 
 from webcomply.banner_words import ANSWER_WORDS, TOPIC_WORDS
-from webcomply.gate import SHORT_PAGE_CHARS, looks_real
+from webcomply.gate import REAL_PAGE_CHARS, looks_real
 from webcomply.llm import DELIMITER, HIDDEN_CHARS, NO_THINKING, describe_llm_error, describe_model, measure_usage
 from webcomply.records import FirstLook, TreeSent, VisionAnswer, VisionResult, VisionUnsure
 
@@ -226,7 +226,7 @@ def judge_answer(answer: VisionAnswer, first_look: FirstLook, tree_hint: str | N
 	stands."""
 	if answer.verdict == "unclear":
 		return "unclear"
-	if answer.verdict == "error_page" and looks_real(first_look, SHORT_PAGE_CHARS):
+	if answer.verdict == "error_page" and looks_real(first_look, REAL_PAGE_CHARS):
 		return "disagreed"
 	if answer.verdict == "no_consent_banner" and tree_hint is not None:
 		return "tree_disagrees"

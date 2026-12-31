@@ -234,7 +234,7 @@ async def test_unclear_answer_asks_for_a_human() -> None:
 
 
 async def test_error_page_on_a_real_looking_page_is_doubted() -> None:
-	real_page = make_first_look(text="A normal news page with many articles. " * 40, third_party=3)
+	real_page = make_first_look(text="A normal news page with many articles. " * 80, third_party=3)
 	agent = create_vision_agent(
 		answer_with(
 			{"seen": "a message on a white page", "verdict": "error_page", "short_reason": "says access denied"}

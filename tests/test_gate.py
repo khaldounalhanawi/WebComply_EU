@@ -7,7 +7,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 
 from webcomply.config import ScannerSetup, WebComplySettings
-from webcomply.gate import LONG_PAGE_CHARS, SHORT_PAGE_CHARS, check_validity, run_gate
+from webcomply.gate import LONG_PAGE_CHARS, REAL_PAGE_CHARS, SHORT_PAGE_CHARS, check_validity, run_gate
 from webcomply.gate_llm import GateAgent, create_gate_agent
 from webcomply.pipeline import scan
 from webcomply.records import FirstLook, FrameEntry, RequestEntry
@@ -261,11 +261,24 @@ async def test_v5u_near_empty_page(label: str, status: str) -> None:
 
 @pytest.mark.parametrize("label", ["captcha", "blocked"])
 async def test_v5_label_alone_cannot_knock_out_a_real_looking_page(label: str) -> None:
-	first_look = make_first_look(requests=BUSY_TRAFFIC)  # long text, 3 other sites, no overlay
+	text = "A normal news page with plenty of articles. " * 80
+	assert REAL_PAGE_CHARS < len(text) < LONG_PAGE_CHARS
+	first_look = make_first_look(text=text, requests=BUSY_TRAFFIC)  # 3 other sites, no overlay
 	gate = await run_gate(first_look, make_agent(label))
 	assert gate.status == "valid"
 	assert gate.gate_unsure is True
 	assert "V5 disagreed" in gate.reason
+
+
+async def test_v5_blocked_counts_on_a_block_page_with_a_long_explanation() -> None:
+	"""adidas: a 1,380-character block page that still loads 5 other
+	sites, with HTTP 200 and "HTTP 403 - Forbidden" only in its text."""
+	text = "Leider können wir im Moment keinen Zugriff auf unsere Seite geben. " * 20 + "HTTP 403 - Forbidden"
+	assert SHORT_PAGE_CHARS < len(text) < REAL_PAGE_CHARS
+	first_look = make_first_look(text=text, requests=BUSY_TRAFFIC)
+	gate = await run_gate(first_look, make_agent("blocked"))
+	assert gate.status == "blocked"
+	assert gate.rule == "V5"
 
 
 async def test_v5_label_counts_on_a_page_with_an_overlay() -> None:
