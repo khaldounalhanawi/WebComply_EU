@@ -9,7 +9,7 @@ from typing import Literal, NamedTuple
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Frame, Locator, Page
 
-from webcomply.accessibility_tree import list_controls, list_descendants
+from webcomply.accessibility_tree import list_code_controls, list_controls, list_descendants
 from webcomply.banner_words import ACCEPT_LABELS, PRIVACY_LABELS, REJECT_LABELS, SAVE_LABELS, SETTINGS_LABELS
 from webcomply.records import (
 	BannerButton,
@@ -135,6 +135,7 @@ def place_buttons(
 			box=control.box,
 			on_screen=holds_middle(viewport, control.box),
 			frame_url=frame_url,
+			found_in=control.found_in,
 		)
 		handles.append(ButtonHandle(button, element))
 	return handles
@@ -163,17 +164,23 @@ async def list_page_controls(
 ) -> list[tuple[BannerButton, int]]:
 	"""The page's named buttons and links inside the banner, with
 	their DOM nodes: those inside the banner's DOM node (closed shadow
-	roots too), on the screen or not; without one (a vision hit),
-	those whose middle is inside its box."""
+	roots too), on the screen or not, and when they hold no reject or
+	no settings button, the clickable elements the tree misses;
+	without a DOM node (a vision hit), those whose middle is inside
+	its box."""
 	cdp = await page.context.new_cdp_session(page)
 	try:
 		controls = await list_controls(cdp)
-		inside = await list_descendants(cdp, banner_node_id) if banner_node_id is not None else None
+		if banner_node_id is None:
+			return [(button, node) for button, node in controls if holds_middle(banner_box, button.box)]
+		inside = await list_descendants(cdp, banner_node_id)
+		found = [(button, node) for button, node in controls if node in inside]
+		meanings = {read_meaning(button.name, button.text) for button, _ in found}
+		if not {"reject", "settings"} <= meanings:
+			found += await list_code_controls(cdp, banner_node_id, {node for _, node in found})
 	finally:
 		await cdp.detach()
-	if inside is None:
-		return [(button, node) for button, node in controls if holds_middle(banner_box, button.box)]
-	return [(button, node) for button, node in controls if node in inside]
+	return found
 
 
 async def read_layer(
@@ -248,5 +255,8 @@ def log_first_layer(layer: FirstLayer) -> None:
 	parts = [f"{meaning} '{names[meaning]}'" for meaning in LOGGED_MEANINGS if meaning in names]
 	known = ", ".join(parts) or "none with a known label"
 	log.info("first layer: %d buttons and links; %s", len(layer.buttons), known)
+	from_code = sum(button.found_in == "page_code" for button in layer.buttons)
+	if from_code:
+		log.info("first layer: %d of them only in the page code, not buttons in the accessibility tree", from_code)
 	if "reject" not in names:
 		log.warning("first layer: no reject button found by its label")

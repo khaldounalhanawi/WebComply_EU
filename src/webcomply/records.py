@@ -225,12 +225,14 @@ HiddenReason = Literal["not_rendered", "invisible", "transparent", "zero_size", 
 
 class BannerButton(BaseModel):
 	"""A button or link inside a banner, as Chromium's accessibility
-	tree has it."""
+	tree has it, or as the page code has it when the tree doesn't."""
 
 	role: str  # `button` or `link`
 	name: str  # its accessible name, which can differ from its text (a longer `aria-label`)
 	box: BoundingBox
 	text: str = ""  # the text it shows; empty for an icon
+	# page_code: clickable in the page but not a button or link in the tree (`aria-hidden`, a `<div onclick>`)
+	found_in: Literal["tree", "page_code"] = "tree"
 
 
 class BannerHit(BaseModel):
@@ -406,6 +408,7 @@ class LayerButton(BaseModel):
 	box: BoundingBox
 	on_screen: bool  # its middle is inside the viewport: seen without scrolling the page
 	frame_url: str | None = None  # the iframe it is in; None: the page itself
+	found_in: Literal["tree", "page_code"] = "tree"  # see `BannerButton.found_in`
 
 
 class FirstLayer(BaseModel):

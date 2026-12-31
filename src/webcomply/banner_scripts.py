@@ -305,6 +305,47 @@ CMP_RULES_JS = (
 )
 
 
+# The clickable elements inside a banner that are no button or link in the accessibility tree (node 8a, only when the
+# tree gave no reject or no settings): a control the tree leaves out (inside `aria-hidden`), an element with a click
+# handler attribute or in the tab order, or the outermost one with a pointer cursor (its children inherit it); form
+# fields and labels are choices, not answers. Each is visible, shows 1 to 100 characters, and neither sits inside nor
+# holds a real control, so a button is never counted twice. Page and open shadow roots; returns the elements.
+CLICKABLES_JS = """(banner) => {
+	const native = "button, a[href], [role=button], [role=link], input[type=button], input[type=submit]";
+	const fields = "input, select, textarea, option, label";  // choices inside the banner, not answers
+	const labelOf = (element) => ((element.innerText || element.value || element.getAttribute("aria-label") || "")
+		.trim());
+	const pointer = (element) => element instanceof Element && getComputedStyle(element).cursor === "pointer";
+	const inTabOrder = (element) => element.hasAttribute("tabindex") && element.tabIndex >= 0;
+	const isClickable = (element) => element.matches(native) || element.hasAttribute("onclick") || inTabOrder(element)
+		|| (pointer(element) && !pointer(element.parentElement || element.getRootNode().host));
+	const found = [];
+	const visit = (root) => {
+		for (const element of root.querySelectorAll("*")) {
+			if (element.shadowRoot) visit(element.shadowRoot);
+			const box = element.getBoundingClientRect();
+			const label = labelOf(element);
+			if (!element.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+			if (box.width === 0 || box.height === 0 || label.length === 0 || label.length > 100) continue;
+			if (!isClickable(element) || (element.matches(fields) && !element.matches(native))) continue;
+			const insideNative = element.parentElement && element.parentElement.closest(native);
+			const holdsNative = !element.matches(native) && element.querySelector(native) !== null;
+			if (!insideNative && !holdsNative) found.push(element);
+		}
+	};
+	if (banner.shadowRoot) visit(banner.shadowRoot);
+	visit(banner);
+	return found;
+}"""
+
+# Role, name and shown text of an element `CLICKABLES_JS` found.
+READ_CLICKABLE_JS = """(element) => {
+	const text = (element.innerText || element.value || "").trim().slice(0, 200);
+	const isLink = element.matches("a[href], [role=link]");
+	return { role: isLink ? "link" : "button", name: (element.getAttribute("aria-label") || text).trim(), text };
+}"""
+
+
 # Shared by the DOM measurement's scripts and the click (8b). A web component shows the page's own elements and text
 # through its <slot>s, so what is drawn inside an element is not always inside it in the page code: `parentOf` is the
 # parent as drawn (the slot an element is shown in, else its parent, across a shadow root's boundary; a slot in a

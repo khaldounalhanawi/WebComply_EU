@@ -6,7 +6,7 @@ from typing import Any, NamedTuple
 from playwright.async_api import CDPSession, Page
 from playwright.async_api import Error as PlaywrightError
 
-from webcomply.banner_scripts import READ_ELEMENT_JS
+from webcomply.banner_scripts import CLICKABLES_JS, READ_CLICKABLE_JS, READ_ELEMENT_JS
 from webcomply.banner_words import ANSWER_WORDS, TOPIC_WORDS
 from webcomply.records import BannerButton, BoundingBox
 
@@ -15,6 +15,7 @@ ANSWER = re.compile(ANSWER_WORDS, re.IGNORECASE)
 CONTROL_ROLES = ("button", "link")
 BUTTON_TEXT_CHARS = 200
 SEARCH_GROUP = "webcomply-search"
+LIST_GROUP = "webcomply-list"
 WITHOUT_NODE_JS = "function () { const { node, ...rest } = this; return rest; }"
 
 
@@ -147,6 +148,43 @@ async def list_descendants(cdp: CDPSession, backend_id: int) -> set[int]:
 			slotted = [shown["backendNodeId"] for shown in node.get("distributedNodes", [])]
 			pending.extend(shown for shown in slotted if shown not in ids)
 	return ids
+
+
+async def list_elements(cdp: CDPSession, backend_id: int, script: str) -> list[int]:
+	"""Run `script`, which returns a list of elements, on a DOM node
+	(also inside a closed shadow root); the backend IDs of those
+	elements."""
+	node = await cdp.send("DOM.resolveNode", {"backendNodeId": backend_id, "objectGroup": LIST_GROUP})
+	try:
+		object_id = node["object"]["objectId"]
+		call = {"objectId": object_id, "functionDeclaration": script, "arguments": [{"objectId": object_id}]}
+		answer = await cdp.send("Runtime.callFunctionOn", call | {"objectGroup": LIST_GROUP})
+		listed = await cdp.send(
+			"Runtime.getProperties", {"objectId": answer["result"]["objectId"], "ownProperties": True}
+		)
+		ids = []
+		for entry in listed["result"]:
+			element_id = entry.get("value", {}).get("objectId")
+			if entry["name"].isdigit() and element_id is not None:
+				described = await cdp.send("DOM.describeNode", {"objectId": element_id})
+				ids.append(described["node"]["backendNodeId"])
+	finally:
+		await cdp.send("Runtime.releaseObjectGroup", {"objectGroup": LIST_GROUP})
+	return ids
+
+
+async def list_code_controls(cdp: CDPSession, banner_id: int, known: set[int]) -> list[tuple[BannerButton, int]]:
+	"""The clickable elements inside the banner that the accessibility
+	tree has no button or link for (`CLICKABLES_JS`), each with its
+	backend ID; those in `known` and those without a box left out."""
+	controls = []
+	for backend_id in await list_elements(cdp, banner_id, CLICKABLES_JS):
+		read = await run_on_node(cdp, backend_id, READ_CLICKABLE_JS)
+		box = await read_box(cdp, backend_id)
+		if backend_id in known or read is None or box is None:
+			continue
+		controls.append((BannerButton(**read, box=box, found_in="page_code"), backend_id))
+	return controls
 
 
 def collect_text(nodes: dict[str, TreeNode], node_id: str, max_chars: int, skip_controls: bool = False) -> str:

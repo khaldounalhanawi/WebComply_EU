@@ -351,3 +351,68 @@ async def test_iframe_buttons_with_a_state_are_kept(page: Page, tmp_path: Path, 
 	assert layer is not None
 	names = [button.name for button in layer.buttons]
 	assert names == ["Alle akzeptieren", "Ablehnen", "Einstellungen", "Statistik"]
+
+
+def code_banner(inner_html: str, banner_attributes: str = "") -> str:
+	"""A OneTrust banner with `inner_html` after its text."""
+	return (
+		f'<div id="onetrust-banner-sdk" {banner_attributes} style="position: fixed; bottom: 0; left: 0; right: 0;'
+		f' height: 150px; background: white"><p>Wir verwenden Cookies.</p>{inner_html}</div>'
+	)
+
+
+async def read_found(page: Page, tmp_path: Path, settings: WebComplySettings) -> list[tuple[str, str, str]]:
+	search, banner_node_id = await search_for_banner(page, tmp_path, settings)
+	layer, _ = await measure_first_layer(page, search, banner_node_id)
+	assert layer is not None
+	return [(button.name, button.meaning, button.found_in) for button in layer.buttons]
+
+
+@pytest.mark.browser
+async def test_banner_hidden_from_the_tree_is_read_from_the_page_code(
+	page: Page, tmp_path: Path, settings: WebComplySettings
+) -> None:
+	buttons = "<button>Alle akzeptieren</button><button>Ablehnen</button><a href='#'>Einstellungen</a>"
+	await page.set_content(code_banner(buttons, 'aria-hidden="true"'))
+	assert await read_found(page, tmp_path, settings) == [
+		("Alle akzeptieren", "accept", "page_code"),
+		("Ablehnen", "reject", "page_code"),
+		("Einstellungen", "settings", "page_code"),
+	]
+
+
+@pytest.mark.browser
+async def test_clickable_elements_without_a_role_are_read_from_the_page_code(
+	page: Page, tmp_path: Path, settings: WebComplySettings
+) -> None:
+	await page.set_content(
+		code_banner(
+			"<button>Alle akzeptieren</button>"
+			'<div onclick="1">Ablehnen</div>'
+			'<span style="cursor: pointer">Cookie-<b>Einstellungen</b></span>'  # its <b> inherits the cursor
+			'<span tabindex="0">Mehr erfahren</span>'
+			'<label style="cursor: pointer"><input type="checkbox"> Statistik</label>'  # a choice, not an answer
+			'<button><span style="cursor: pointer">OK</span></button>'  # the span is the button: counted once
+		)
+	)
+	assert await read_found(page, tmp_path, settings) == [
+		("Alle akzeptieren", "accept", "tree"),
+		("OK", "accept", "tree"),
+		("Ablehnen", "reject", "page_code"),
+		("Cookie-Einstellungen", "settings", "page_code"),
+		("Mehr erfahren", "other", "page_code"),
+	]
+
+
+@pytest.mark.browser
+async def test_page_code_is_not_read_when_the_tree_has_reject_and_settings(
+	page: Page, tmp_path: Path, settings: WebComplySettings
+) -> None:
+	await page.set_content(
+		code_banner(
+			"<button>Alle akzeptieren</button><button>Ablehnen</button><button>Einstellungen</button>"
+			'<div onclick="1">Partner</div>'
+		)
+	)
+	found = await read_found(page, tmp_path, settings)
+	assert [found_in for _, _, found_in in found] == ["tree", "tree", "tree"]

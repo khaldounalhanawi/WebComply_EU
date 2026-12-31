@@ -204,3 +204,16 @@ async def test_no_reject_button_no_click(page: Page, tmp_path: Path, settings: W
 	assert action_log.error == "no reject button on the first layer"
 	assert action_log.clicks_to_accept == 1
 	assert action_log.screenshot_file is None
+
+
+@pytest.mark.browser
+async def test_reject_that_is_a_clickable_div_is_clicked(
+	page: Page, tmp_path: Path, settings: WebComplySettings
+) -> None:
+	await page.set_content(
+		'<div id="onetrust-banner-sdk" style="position: fixed; bottom: 0; left: 0; right: 0; height: 120px;'
+		' background: white"><p>Wir verwenden Cookies.</p><button>Alle akzeptieren</button>'
+		f'<div style="cursor: pointer; display: inline-block" onclick="{REMOVE_BANNER}">Ablehnen</div></div>'
+	)
+	action_log = await search_and_click(page, tmp_path, settings)
+	assert action_log.banner_closed is True
