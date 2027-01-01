@@ -1,4 +1,5 @@
-# The JavaScript the banner search (`banner_detector.py`) and the DOM measurement (`banner_dom.py`) run in the page.
+# The JavaScript the banner search (`banner_detector.py`), the DOM measurement (`banner_dom.py`) and the settings
+# layer's save test (`consent_records.py`) run in the page.
 # Each script only reads the page.
 
 # Shared by every script below. On the screen = rendered, not hidden, not transparent, has a size, inside the viewport;
@@ -453,3 +454,30 @@ FIND_BANNER_JS = (
 	return null;
 }"""
 )
+
+
+# The choice a TCF consent tool stored, from the page's own TCF interface (`getTCData`, version 2), already decoded:
+# purpose consents and legitimate interests by purpose number, and how many vendors have either. Null when the page
+# has no TCF interface or it gives no answer within `waitMs`.
+TCF_DATA_JS = """(waitMs) => new Promise((resolve) => {
+	if (typeof window.__tcfapi !== "function") return resolve(null);
+	const timer = setTimeout(() => resolve(null), waitMs);
+	const countTrue = (values) => Object.values(values || {}).filter(Boolean).length;
+	try {
+		window.__tcfapi("getTCData", 2, (data, success) => {
+			clearTimeout(timer);
+			if (!success || !data) return resolve(null);
+			resolve({
+				tc_string: data.tcString || "",
+				cmp_id: Number.isInteger(data.cmpId) ? data.cmpId : null,
+				purposes: data.purpose?.consents || {},
+				legitimate_interests: data.purpose?.legitimateInterests || {},
+				vendor_consents: countTrue(data.vendor?.consents),
+				vendor_legitimate_interests: countTrue(data.vendor?.legitimateInterests),
+			});
+		});
+	} catch (error) {
+		clearTimeout(timer);
+		resolve(null);
+	}
+})"""

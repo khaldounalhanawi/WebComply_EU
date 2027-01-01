@@ -32,9 +32,10 @@ REJECT_LABELS = (
 )
 SAVE_LABELS = (
 	r"^((meine )?(auswahl|einstellungen|präferenzen) )?(speichern|bestätigen|übernehmen)$",
-	r"^auswahl (erlauben|zulassen|akzeptieren)$",  # Cookiebot: confirms the boxes ticked in the banner
+	r"^(auswahl|ausgewählte) (erlauben|zulassen|akzeptieren)$",  # Cookiebot, bmw.de: confirm what is ticked
+	r"^speichern (&|und) (zurück|schließen)$",  # cinestar.de (Sourcepoint)
 	r"^(save|confirm)( my)?( (settings|preferences|choices|selection))?$",
-	r"^(allow|accept) selection$",
+	r"^(allow|accept) (selection|selected)$",
 )
 SETTINGS_LABELS = (
 	r"^((cookie|datenschutz|privatsphäre|einwilligungs)[- ]?)?(einstellungen|präferenzen|optionen)"
@@ -50,7 +51,7 @@ SETTINGS_LABELS = (
 ACCEPT_LABELS = (
 	r"^(alle |alles )?(cookies )?(akzeptieren|annehmen|zulassen|erlauben)( und (weiter|schließen|fortfahren))?$",
 	r"^(accept|allow|agree)( all| to all)?( additional)?( cookies)?( and (continue|close))?$",
-	r"^(ich stimme zu|(alle )?zustimmen( und weiter)?|(ich bin )?einverstanden|einwilligen)$",
+	r"^(ich stimme zu|(alle |allem )?zustimmen( und weiter)?|(ich bin )?einverstanden|einwilligen)$",
 	r"^(ok|okay|got it|verstanden|alles klar|i agree|i accept|understood)$",
 )
 PRIVACY_LABELS = (

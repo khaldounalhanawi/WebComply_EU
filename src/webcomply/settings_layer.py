@@ -2,7 +2,6 @@ import asyncio
 import logging
 import re
 import time
-from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, NamedTuple
@@ -11,7 +10,7 @@ from urllib.parse import urlsplit
 from playwright.async_api import Browser, Frame, Page, Request
 from playwright.async_api import Error as PlaywrightError
 
-from webcomply.accessibility_tree import list_controls, read_tree
+from webcomply.accessibility_tree import read_tree
 from webcomply.banner_detector import find_banner, find_child_frame
 from webcomply.browser import BrowserSession
 from webcomply.clicker import click_button
@@ -22,22 +21,18 @@ from webcomply.loader import load_site, wait_for_state
 from webcomply.navigator import (
 	SNAPSHOT_TIMEOUT_MS,
 	ButtonHandle,
-	ElementRef,
-	list_frame_controls,
 	pick_button,
-	place_buttons,
 	read_layer,
 	read_target_element,
 )
 from webcomply.records import (
-	BannerButton,
-	BoundingBox,
 	FirstLook,
 	NavAction,
 	ScanRecord,
 	SettingsLayer,
 	SettingsTarget,
 )
+from webcomply.settings_save import log_save_test, read_frame_buttons, run_save_test
 from webcomply.snapshot import save_screenshot, take_snapshot
 from webcomply.urls import check_page_address, is_local_host
 from webcomply.writer import SETTINGS_HAR_PREFIX, SETTINGS_LAYER_SCREENSHOT, save_downloads
@@ -61,6 +56,7 @@ class LayerOpened(NamedTuple):
 
 	kind: Literal["dialog", "iframe", "navigation", "none"]
 	frame_url: str | None  # the iframe the layer is in; None: the page itself
+	controls_before: str  # the button's frame's controls right before the click (`read_layer_state`)
 
 
 def find_button_frame(page: Page, frame_name: str | None, frame_url: str | None) -> Frame | None:
@@ -74,21 +70,10 @@ async def list_matches(page: Page, target: SettingsTarget) -> list[ButtonHandle]
 	"""The controls in the target's frame with its exact role and
 	name, each with its element (in the page: closed shadow roots
 	included)."""
-	controls: Sequence[tuple[BannerButton, ElementRef]]
 	frame = find_button_frame(page, target.frame_name, target.frame_url)
 	if frame is None:
 		return []
-	if frame == page.main_frame:
-		cdp = await page.context.new_cdp_session(page)
-		try:
-			controls = await list_controls(cdp)
-		finally:
-			await cdp.detach()
-	else:
-		controls = await list_frame_controls(frame)
-	size = page.viewport_size or {"width": 0, "height": 0}
-	viewport = BoundingBox(x=0, y=0, width=size["width"], height=size["height"])
-	buttons = place_buttons(controls, viewport, target.frame_url)
+	buttons = await read_frame_buttons(page, frame)
 	return [handle for handle in buttons if (handle.button.role, handle.button.name) == (target.role, target.name)]
 
 
@@ -207,18 +192,18 @@ async def wait_for_layer(
 		await asyncio.sleep(LAYER_POLL_S)
 		if navigated.is_set():
 			await wait_for_state(page, "load", timeout_s)
-			return LayerOpened("navigation", None)
+			return LayerOpened("navigation", None, before_state)
 		try:
 			iframe = await find_new_iframe(page, before_frames)
 			if iframe is not None:
 				await asyncio.sleep(LAYER_SETTLE_S)
-				return LayerOpened("iframe", iframe.url)
+				return LayerOpened("iframe", iframe.url, before_state)
 			if not frame.is_detached() and await read_layer_state(page, frame) != before_state:
 				await asyncio.sleep(LAYER_SETTLE_S)
-				return LayerOpened("dialog", None if frame == page.main_frame else frame.url)
+				return LayerOpened("dialog", None if frame == page.main_frame else frame.url, before_state)
 		except PlaywrightError as error:
 			log.debug("settings layer not checked: %s", error.message)  # the page was navigating
-	return LayerOpened("none", None)
+	return LayerOpened("none", None, before_state)
 
 
 async def click_and_watch(page: Page, handle: ButtonHandle, timeout_s: float) -> tuple[NavAction, LayerOpened | None]:
@@ -242,27 +227,30 @@ async def click_and_watch(page: Page, handle: ButtonHandle, timeout_s: float) ->
 	return action, opened
 
 
-async def open_layer(page: Page, layer: SettingsLayer, setup: ScannerSetup) -> SettingsLayer:
+async def open_layer(page: Page, layer: SettingsLayer, setup: ScannerSetup) -> tuple[SettingsLayer, str]:
 	"""Find the settings button again and click it, or keep the page
-	its link led to; `error` when the layer was not reached."""
+	its link led to; `error` when the layer was not reached. Also the
+	button's frame's controls right before the click ("" without a
+	click)."""
 	if layer.target.href is not None:
-		return layer.model_copy(update={"matched_by": "href", "opened_as": "navigation"})
+		return layer.model_copy(update={"matched_by": "href", "opened_as": "navigation"}), ""
 	handle, matched_by = await find_settings_button(page, layer.target, setup)
 	if handle is None:
-		return layer.model_copy(update={"error": NOT_REACHED + "the settings button was not found again"})
+		return layer.model_copy(update={"error": NOT_REACHED + "the settings button was not found again"}), ""
 	action, opened = await click_and_watch(page, handle, setup.settings.timeout_s)
 	layer = layer.model_copy(update={"matched_by": matched_by, "click": action})
 	if opened is None:
-		return layer.model_copy(update={"error": NOT_REACHED + (action.error or "the click was not made")})
-	return layer.model_copy(update={"opened_as": opened.kind, "layer_frame_url": opened.frame_url})
+		return layer.model_copy(update={"error": NOT_REACHED + (action.error or "the click was not made")}), ""
+	update = {"opened_as": opened.kind, "layer_frame_url": opened.frame_url}
+	return layer.model_copy(update=update), opened.controls_before
 
 
 async def reach_settings_layer(
 	session: BrowserSession, look: FirstLook, layer: SettingsLayer, setup: ScannerSetup, scan_dir: Path
 ) -> SettingsLayer:
 	"""In the fresh context: the gate's plain checks (V1–V4, no LLM;
-	not valid: not reached, no human step), then the layer opened and
-	its screen kept."""
+	not valid: not reached, no human step), then the layer opened, its
+	screen kept, and the save test (8d-3)."""
 	settings = setup.settings
 	await take_snapshot(session, look, settings)
 	gate = check_validity(look)
@@ -270,18 +258,22 @@ async def reach_settings_layer(
 	if gate.status != "valid":
 		return layer.model_copy(update={"error": NOT_REACHED + gate.reason})
 
-	layer = await open_layer(session.page, layer, setup)
+	layer, controls_before = await open_layer(session.page, layer, setup)
 	screenshot_file, error = await save_screenshot(
 		session.page, scan_dir, SETTINGS_LAYER_SCREENSHOT, settings.timeout_s
 	)
-	return layer.model_copy(update={"screenshot_file": screenshot_file, "error": layer.error or error})
+	layer = layer.model_copy(update={"screenshot_file": screenshot_file, "error": layer.error or error})
+	if layer.error is not None or layer.opened_as in (None, "none"):
+		return layer
+	return await run_save_test(session, layer, controls_before, setup, scan_dir)
 
 
 async def open_settings_layer(browser: Browser, record: ScanRecord, setup: ScannerSetup) -> SettingsLayer | None:
 	"""Node 8d: after the reject path's context has closed and a pause,
 	open the settings layer from 8a's description of its button, in a
-	fresh context with its own HAR; never clicks anything in the
-	layer. None when the first layer had no settings button."""
+	fresh context with its own HAR, then click "Save" there without
+	changing anything (8d-3); never accept all or reject all. None
+	when the first layer had no settings button."""
 	target = record.first_layer.settings_target if record.first_layer is not None else None
 	if target is None:
 		return None
@@ -319,3 +311,4 @@ def log_settings_layer(layer: SettingsLayer) -> None:
 		log.warning("settings layer: the settings button was clicked, but nothing opened within 3 s")
 	else:
 		log.info("settings layer opened (%s; button found: %s)", layer.opened_as, layer.matched_by)
+	log_save_test(layer)

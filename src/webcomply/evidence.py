@@ -107,7 +107,8 @@ def label_gate_calls(record: ScanRecord) -> list[tuple[str, GateResult | None]]:
 def list_llm_steps(record: ScanRecord) -> list[LlmStep]:
 	"""The LLM calls behind the facts: the gate's V5 on every look
 	(see `label_gate_calls`), the vision check (node 7) and the
-	button LLM (node 8a)."""
+	button LLM (node 8a, and for the settings layer's save button in
+	8d)."""
 	steps = []
 	for label, gate in label_gate_calls(record):
 		if gate is not None and gate.llm is not None:
@@ -118,6 +119,9 @@ def list_llm_steps(record: ScanRecord) -> list[LlmStep]:
 	if record.first_layer is not None and record.first_layer.button_llm is not None:
 		button_call = record.first_layer.button_llm
 		steps.append(LlmStep(step="button meanings 8a", model=button_call.model, prompt_hash=button_call.prompt_hash))
+	if record.settings_layer is not None and record.settings_layer.save_llm is not None:
+		save_call = record.settings_layer.save_llm
+		steps.append(LlmStep(step="save button 8d", model=save_call.model, prompt_hash=save_call.prompt_hash))
 	return steps
 
 

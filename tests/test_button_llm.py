@@ -10,6 +10,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from webcomply.banner_detector import search_for_banner
 from webcomply.button_llm import (
 	BUTTON_SETTINGS,
+	INSTRUCTIONS,
 	PROMPT_HASH,
 	apply_meanings,
 	ask_button_llm,
@@ -64,6 +65,13 @@ def test_prompt_numbers_the_buttons_and_marks_the_unknown_ones() -> None:
 	assert '[1] settings: shown "Anpassen", name "Anpassen"' in prompt
 	assert '[2] unknown: shown "Cookies verbieten", name "Verbieten"' in prompt
 	assert prompt.endswith("</website_content>")
+
+
+def test_partner_list_links_are_not_settings() -> None:
+	start = INSTRUCTIONS.index("- settings:")
+	settings_rule = INSTRUCTIONS[start : INSTRUCTIONS.index("- accept:")]
+	assert "details about purposes or partners" not in settings_rule  # dw.com: "225 partners" was read as settings
+	assert settings_rule.endswith("A link to the list of partners or vendors is other.\n")
 
 
 def test_prompt_cannot_be_broken_out_of() -> None:

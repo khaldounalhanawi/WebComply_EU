@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="de">
+<head><meta charset="utf-8"><title>Settings save</title></head>
+<body>
+<h1>Ein Shop</h1>
+<!-- The settings layer has "Statistik" pre-ticked. "Auswahl speichern" stores the boxes as they are: OneTrust's
+     OptanonConsent cookie and a TCF interface (purpose 7 = statistics, 3 = marketing), and loads /tracker-after-save
+     when "Statistik" is on. "Alle akzeptieren" ticks everything first; "Alle ablehnen" unticks everything first.
+     ?cookiebot: Cookiebot's CookieConsent cookie instead; ?nosave: the layer has only accept all and reject all;
+     ?unknown: the save button says "Weiter mit meiner Wahl", which no label list knows. -->
+<div id="onetrust-banner-sdk"
+	style="position: fixed; bottom: 0; left: 0; right: 0; height: 120px; background: white">
+	<p>Wir verwenden Cookies.</p>
+	<button id="accept">Alle akzeptieren</button>
+	<button id="reject">Alle ablehnen</button>
+	<button id="onetrust-pc-btn-handler" class="cookie-setting-link">Cookie-Einstellungen</button>
+</div>
+<div id="onetrust-pc-sdk" role="dialog" aria-label="Datenschutz-Präferenzen" hidden
+	style="position: fixed; top: 50px; left: 200px; width: 600px; height: 400px; background: white">
+	<label><input type="checkbox" checked disabled> Unbedingt erforderlich</label>
+	<label><input type="checkbox" id="statistics" checked> Statistik</label>
+	<label><input type="checkbox" id="marketing"> Marketing</label>
+	<button id="layer-accept">Allem zustimmen</button>
+	<button id="layer-reject">Alles ablehnen</button>
+	<button id="save">Auswahl speichern</button>
+</div>
+<script>
+	const params = new URLSearchParams(location.search);
+	const statistics = document.getElementById("statistics");
+	const marketing = document.getElementById("marketing");
+	const save = document.getElementById("save");
+	let stored = null;
+	window.__tcfapi = (command, version, callback) => {
+		if (command !== "getTCData" || stored === null) return callback(null, false);
+		callback({
+			tcString: "CTEST",
+			cmpId: 28,
+			purpose: { consents: { 1: true, 3: stored.marketing, 7: stored.statistics }, legitimateInterests: { 7: true } },
+			vendor: { consents: { 755: stored.marketing, 1126: stored.statistics }, legitimateInterests: {} },
+		}, true);
+	};
+	const store = () => {
+		stored = { statistics: statistics.checked, marketing: marketing.checked };
+		const bit = (on) => (on ? 1 : 0);
+		if (params.has("cookiebot")) {
+			const value = `{stamp:'x',necessary:true,preferences:false,statistics:${stored.statistics},marketing:${stored.marketing}}`;
+			document.cookie = `CookieConsent=${encodeURIComponent(value)}; path=/`;
+		} else {
+			const groups = `C0001:1,C0002:${bit(stored.statistics)},C0004:${bit(stored.marketing)}`;
+			document.cookie = `OptanonConsent=isGpcEnabled=0&groups=${encodeURIComponent(groups)}; path=/`;
+		}
+		if (stored.statistics) fetch("/tracker-after-save");
+		document.getElementById("onetrust-pc-sdk").hidden = true;
+	};
+	save.onclick = store;
+	document.getElementById("layer-accept").onclick = () => { statistics.checked = marketing.checked = true; store(); };
+	document.getElementById("layer-reject").onclick = () => { statistics.checked = marketing.checked = false; store(); };
+	document.getElementById("onetrust-pc-btn-handler").onclick = () => {
+		document.getElementById("onetrust-pc-sdk").hidden = false;
+	};
+	document.getElementById("reject").onclick = () => document.getElementById("onetrust-banner-sdk").remove();
+	if (params.has("nosave")) save.remove();
+	if (params.has("unknown")) save.textContent = "Weiter mit meiner Wahl";
+</script>
+</body>
+</html>

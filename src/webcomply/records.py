@@ -485,7 +485,7 @@ class BannerDom(BaseModel):
 	error: str | None = None  # why nothing could be measured
 
 
-SnapshotName = Literal["before_click", "after_reject", "after_reload"]
+SnapshotName = Literal["before_click", "after_reject", "after_reload", "after_save"]
 
 
 REFUSED_STATUSES = (403, 429)  # forbidden, too many requests: how bot protection refuses a request
@@ -557,6 +557,23 @@ class ActionLog(BaseModel):
 	reload: ReloadStep | None = None  # only when the reject click closed the banner (node 8c)
 
 
+class ConsentRecord(BaseModel):
+	"""The choice a consent tool stored after "Save" in the settings
+	layer (node 8d-3), as the tool itself reports it."""
+
+	# tcf: the page's TCF interface (`__tcfapi("getTCData")`); onetrust: its `OptanonConsent` cookie; cookiebot: its
+	# `CookieConsent` cookie
+	tool: Literal["tcf", "onetrust", "cookiebot"]
+	# per purpose, consent given: TCF purpose numbers ("1" to "11"), OneTrust group ids ("C0002"), Cookiebot categories
+	# ("statistics")
+	purposes: dict[str, bool] = {}
+	legitimate_interests: dict[str, bool] = {}  # tcf: per purpose, legitimate interest not objected to
+	vendor_consents: int | None = None  # tcf: vendors with consent
+	vendor_legitimate_interests: int | None = None  # tcf: vendors with legitimate interest
+	cmp_id: int | None = None  # tcf: the registered id of the consent tool
+	raw: str  # the TC string, or the cookie's value
+
+
 class SettingsLayer(BaseModel):
 	"""The settings layer, opened in a fresh context after the reject
 	path (node 8d). Never touches the reject path's facts."""
@@ -575,6 +592,12 @@ class SettingsLayer(BaseModel):
 	opened_as: Literal["dialog", "iframe", "navigation", "none"] | None = None
 	layer_frame_url: str | None = None  # the iframe the layer is in; None: the page itself
 	screenshot_file: str | None = None  # the screen with the layer open
+	# the save test (8d-3): "Save" clicked without changing anything, found by the label lists or the button LLM
+	save_click: NavAction | None = None
+	save_found_by: Literal["labels", "llm"] | None = None
+	save_llm: ButtonCall | None = None  # the button LLM's call, when the lists found no single save button
+	after_save: NetworkSnapshot | None = None  # 5 s after the save click: cookies, and the requests since the click
+	consent_records: list[ConsentRecord] = []
 	har_file: str | None = None  # this context's own network recording
 	downloads: list[DownloadEntry] = []  # files the site tried to send in this context
 	popups: list[PopupEntry] = []  # popups it tried to open in this context
