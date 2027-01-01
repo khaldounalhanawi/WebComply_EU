@@ -1,5 +1,5 @@
 # The JavaScript the banner search (`banner_detector.py`), the DOM measurement (`banner_dom.py`) and the settings
-# layer's save test (`consent_records.py`) run in the page.
+# layer's save test (`consent_records.py`) and the snapshots' Consent Mode reading (`consent_mode.py`) run in the page.
 # Each script only reads the page.
 
 # Shared by every script below. On the screen = rendered, not hidden, not transparent, has a size, inside the viewport;
@@ -434,7 +434,20 @@ MEASURE_CONTROL_JS = (
 )
 
 # Whether a click at (x, y) lands on the element (8b's check before the click).
-REACHES_POINT_JS = "(element, x, y) => {" + PARENTS_JS + "return reachesPoint(element, x, y); }"
+# Whether a click at (x, y) reaches the element (8b): "" when it does, else what is on top there: tag, id, two classes
+# and the start of its text, or that nothing is (the point is off the screen).
+COVERED_BY_JS = (
+	"(element, x, y) => {"
+	+ PARENTS_JS
+	+ """
+	const top = element.getRootNode().elementsFromPoint(x, y)[0];
+	if (top === undefined) return "nothing (off the screen)";
+	if (isInside(element, top)) return "";
+	const classes = [...top.classList].slice(0, 2).map((name) => "." + name).join("");
+	const text = (top.innerText || "").trim().replace(/\\s+/g, " ").slice(0, 40);
+	return top.tagName.toLowerCase() + (top.id ? "#" + top.id : "") + classes + (text ? ` ("${text}")` : "");
+}"""
+)
 
 # From a banner button up to the banner: the nearest parent whose box is the banner's (within 2 px); its HTML and
 # opacity. `box` null: the element itself. Null when no parent matches.
@@ -481,3 +494,22 @@ TCF_DATA_JS = """(waitMs) => new Promise((resolve) => {
 		resolve(null);
 	}
 })"""
+
+
+# Google Consent Mode's state in the page: Google's tag keeps it in `google_tag_data.ics` (undocumented), one entry per
+# consent type with `default` and `update` as true (granted) or false (denied). Null when the page has no such store.
+CONSENT_MODE_JS = """() => {
+	const store = window.google_tag_data?.ics;
+	if (!store || typeof store.entries !== "object" || store.entries === null) return null;
+	const flag = (value) => (typeof value === "boolean" ? value : null);
+	const types = {};
+	for (const [name, entry] of Object.entries(store.entries)) {
+		types[name] = { default: flag(entry?.default), update: flag(entry?.update) };
+	}
+	return {
+		types,
+		used_default: store.usedDefault === true,
+		used_update: store.usedUpdate === true,
+		set_late: store.wasSetLate === true,
+	};
+}"""

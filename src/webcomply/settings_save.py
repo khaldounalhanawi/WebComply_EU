@@ -14,9 +14,9 @@ from webcomply.config import ScannerSetup
 from webcomply.consent_records import read_consent_records
 from webcomply.navigator import ButtonHandle, ElementRef, list_frame_controls, place_buttons
 from webcomply.records import BannerButton, BoundingBox, SettingsLayer
-from webcomply.snapshot import take_network_snapshot
+from webcomply.snapshot import save_screenshot, take_network_snapshot
 from webcomply.urls import find_site_domain
-from webcomply.writer import AFTER_SAVE_SCREENSHOT
+from webcomply.writer import AFTER_SAVE_SCREENSHOT, SAVE_NOT_CLICKED_SCREENSHOT
 
 log = logging.getLogger(__name__)
 
@@ -108,8 +108,9 @@ async def run_save_test(
 ) -> SettingsLayer:
 	"""Node 8d-3: click "Save" in the opened layer without changing
 	anything, then the `after_save` snapshot 5 s later (its requests
-	from the click on) and the consent records the tools stored.
-	Never clicks accept all or reject all."""
+	from the click on) and the consent records the tools stored; a
+	click that can't be made leaves a screenshot instead. Never
+	clicks accept all or reject all."""
 	page = session.page
 	layer, handle = await find_save_button(page, layer, controls_before, setup.button_agent)
 	if handle is None:
@@ -117,12 +118,14 @@ async def run_save_test(
 	session.recorder.end_window()  # after_save's requests start at the click; the HAR keeps the earlier ones
 	action = await click_button(page, handle)
 	layer = layer.model_copy(update={"save_click": action})
+	timeout_s = setup.settings.timeout_s
 	if not action.clicked:
-		return layer.model_copy(update={"error": f"save not clicked: {action.error}"})
+		screenshot, _ = await save_screenshot(page, scan_dir, SAVE_NOT_CLICKED_SCREENSHOT, timeout_s)
+		update = {"save_click_screenshot": screenshot, "error": f"save not clicked: {action.error}"}
+		return layer.model_copy(update=update)
 
 	await sleep_until(action.at, WATCH_S)
 	site = find_site_domain(page.url)
-	timeout_s = setup.settings.timeout_s
 	after_save = await take_network_snapshot(session, "after_save", site, scan_dir, AFTER_SAVE_SCREENSHOT, timeout_s)
 	records = await read_consent_records(page, after_save.cookies)
 	return layer.model_copy(update={"after_save": after_save, "consent_records": records})

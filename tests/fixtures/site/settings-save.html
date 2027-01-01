@@ -7,7 +7,8 @@
      OptanonConsent cookie and a TCF interface (purpose 7 = statistics, 3 = marketing), and loads /tracker-after-save
      when "Statistik" is on. "Alle akzeptieren" ticks everything first; "Alle ablehnen" unticks everything first.
      ?cookiebot: Cookiebot's CookieConsent cookie instead; ?nosave: the layer has only accept all and reject all;
-     ?unknown: the save button says "Weiter mit meiner Wahl", which no label list knows. -->
+     ?unknown: the save button says "Weiter mit meiner Wahl", which no label list knows; ?popup: a newsletter popup
+     with a see-through backdrop over the whole screen comes up as the layer opens. -->
 <div id="onetrust-banner-sdk"
 	style="position: fixed; bottom: 0; left: 0; right: 0; height: 120px; background: white">
 	<p>Wir verwenden Cookies.</p>
@@ -57,6 +58,14 @@
 	document.getElementById("layer-reject").onclick = () => { statistics.checked = marketing.checked = false; store(); };
 	document.getElementById("onetrust-pc-btn-handler").onclick = () => {
 		document.getElementById("onetrust-pc-sdk").hidden = false;
+		if (params.has("popup")) {
+			const popup = document.createElement("div");
+			popup.id = "newsletter";
+			popup.className = "backdrop fade-in";
+			popup.style.cssText = "position: fixed; inset: 0; z-index: 99; background: rgba(0, 0, 0, 0)";
+			popup.innerHTML = '<p style="position: absolute; top: 0; left: 0; margin: 0">10 € Rabatt auf Ihre nächste Bestellung</p>';
+			document.body.append(popup);
+		}
 	};
 	document.getElementById("reject").onclick = () => document.getElementById("onetrust-banner-sdk").remove();
 	if (params.has("nosave")) save.remove();

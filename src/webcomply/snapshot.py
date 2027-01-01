@@ -8,6 +8,7 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from webcomply.browser import BrowserSession
 from webcomply.config import WebComplySettings
+from webcomply.consent_mode import describe_consent_mode, read_consent_mode
 from webcomply.loader import describe_navigation_error
 from webcomply.records import CookieEntry, FirstLook, FrameEntry, NetworkSnapshot, RequestEntry, SnapshotName
 from webcomply.urls import find_site_domain
@@ -206,17 +207,25 @@ async def take_network_snapshot(
 ) -> NetworkSnapshot:
 	"""Node 11: read the cookies and end the request window at the
 	same moment, both marked first or third party against `site`,
-	then write a viewport screenshot to `screenshot_file`."""
+	then Google Consent Mode's state and a viewport screenshot to
+	`screenshot_file`."""
 	cookies, error = await read_cookies(session.context, site)
 	taken_at = datetime.now(UTC)
 	requests = session.recorder.end_window()
 	for entry in requests:
 		entry.third_party = entry.domain != site  # the recorder's own entries: each is in one window only
+	consent_mode = await read_consent_mode(session.page, requests)
 	screenshot_path = None
 	if error is None:
 		screenshot_path, error = await save_screenshot(session.page, scan_dir, screenshot_file, timeout_s)
 	snapshot = NetworkSnapshot(
-		name=name, taken_at=taken_at, requests=requests, cookies=cookies, screenshot_file=screenshot_path, error=error
+		name=name,
+		taken_at=taken_at,
+		requests=requests,
+		cookies=cookies,
+		screenshot_file=screenshot_path,
+		consent_mode=consent_mode,
+		error=error,
 	)
 	log_network_snapshot(snapshot)
 	return snapshot
@@ -232,6 +241,9 @@ def log_network_snapshot(snapshot: NetworkSnapshot) -> None:
 		len(third_party),
 		len(snapshot.cookies),
 	)
+	consent_mode = snapshot.consent_mode
+	if consent_mode is not None and (consent_mode.store_found or consent_mode.signals):
+		log.info("snapshot %s: Google consent mode: %s", snapshot.name, describe_consent_mode(consent_mode))
 	if snapshot.error is not None:
 		log.warning("snapshot %s is incomplete: %s", snapshot.name, snapshot.error)
 	if snapshot.refused_requests:

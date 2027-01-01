@@ -6,9 +6,10 @@ from playwright.async_api import Browser, Cookie, Page
 
 from webcomply.browser import BrowserSession
 from webcomply.config import WebComplySettings
+from webcomply.consent_mode import describe_consent_mode, read_google_signals
 from webcomply.loader import WINDOW_CLOSED, load_site
 from webcomply.network_recorder import read_cookie_names
-from webcomply.records import FirstLook, RequestEntry
+from webcomply.records import ConsentMode, ConsentModeType, FirstLook, GoogleSignal, RequestEntry
 from webcomply.snapshot import list_cookies, mark_requests, take_network_snapshot, take_snapshot
 from webcomply.urls import find_site_domain
 
@@ -228,3 +229,105 @@ async def test_network_snapshot_after_the_window_closed(
 	assert snapshot.error is not None
 	assert snapshot.screenshot_file is None
 	assert [entry.url for entry in snapshot.requests] == [f"{site_url}/ok.html"]  # kept for the rules all the same
+	assert snapshot.consent_mode is not None
+	assert snapshot.consent_mode.error is not None
+
+
+def test_google_requests_carry_their_consent_state() -> None:
+	requests = [
+		make_request(
+			"https://region1.google-analytics.com/g/collect?v=2&gcs=G100&gcd=13p3p3p2p5l1", "google-analytics.com"
+		),
+		make_request("https://www.googleadservices.com/pagead/conversion/1/?gcs=G111", "googleadservices.com"),
+		make_request("https://ad.doubleclick.net/activity?gcd=13t3t3t2t5l1", "doubleclick.net"),
+		make_request("https://www.google-analytics.com/g/collect?gcs=G2xx", "google-analytics.com"),
+		make_request("https://shop.de/page?q=1", "shop.de"),
+	]
+	signals = read_google_signals(requests)
+	assert [(signal.gcs, signal.ad_storage, signal.analytics_storage) for signal in signals] == [
+		("G100", False, False),
+		("G111", True, True),
+		(None, None, None),
+		("G2xx", None, None),  # an unknown form is kept, not decoded
+	]
+	assert signals[0].gcd == "13p3p3p2p5l1"
+
+
+def test_consent_mode_summary() -> None:
+	consent_mode = ConsentMode(
+		store_found=True,
+		types={
+			"ad_storage": ConsentModeType(default=False),
+			"analytics_storage": ConsentModeType(default=False, update=True),
+			"wait_for_update": ConsentModeType(),
+		},
+		set_late=True,
+		signals=[GoogleSignal(url="https://x", gcs="G101"), GoogleSignal(url="https://y", gcd="13")],
+	)
+	summary = describe_consent_mode(consent_mode)
+	assert summary == (
+		"ad_storage denied (default), analytics_storage granted (update), default set late;"
+		" 2 Google requests: G101, gcd only"
+	)
+	assert describe_consent_mode(ConsentMode()) == "no consent store"
+
+
+SET_CONSENT_STORE = """() => {
+	window.google_tag_data = { ics: {
+		entries: {
+			ad_storage: { region: undefined, default: false, update: undefined, quiet: false },
+			analytics_storage: { default: true },
+			ad_user_data: { default: "yes" },
+		},
+		usedDefault: true, usedUpdate: false, wasSetLate: true,
+	} };
+}"""
+SEND_UPDATE = """async () => {
+	const store = window.google_tag_data.ics;
+	store.entries.ad_storage.update = true;
+	store.usedUpdate = true;
+	await fetch("/g/collect?v=2&gcs=G111");
+}"""
+
+
+@pytest.mark.browser
+async def test_network_snapshots_read_google_consent_mode(
+	browser: Browser, site_url: str, settings: WebComplySettings, tmp_path: Path
+) -> None:
+	site = find_site_domain(site_url)
+	timeout_s = settings.timeout_s
+	session, _ = await load_site(browser, f"{site_url}/ok.html", settings)
+	await session.page.evaluate(SET_CONSENT_STORE)
+	await session.page.evaluate("async () => { await fetch('/g/collect?v=2&gcs=G101&gcd=13p3p3p2p5l1'); }")
+	before = await take_network_snapshot(session, "before_click", site, tmp_path, "shots/before.png", timeout_s)
+	await session.page.evaluate(SEND_UPDATE)
+	after = await take_network_snapshot(session, "after_reject", site, tmp_path, "shots/after.png", timeout_s)
+	await session.close()
+	assert before.consent_mode is not None
+	assert before.consent_mode.store_found is True
+	assert before.consent_mode.types == {
+		"ad_storage": ConsentModeType(default=False),
+		"analytics_storage": ConsentModeType(default=True),
+		"ad_user_data": ConsentModeType(),  # not a true / false value
+	}
+	assert (before.consent_mode.used_default, before.consent_mode.used_update, before.consent_mode.set_late) == (
+		True,
+		False,
+		True,
+	)
+	assert [(signal.gcs, signal.gcd) for signal in before.consent_mode.signals] == [("G101", "13p3p3p2p5l1")]
+	assert after.consent_mode is not None
+	assert after.consent_mode.types["ad_storage"] == ConsentModeType(default=False, update=True)
+	assert after.consent_mode.used_update is True
+	assert [signal.gcs for signal in after.consent_mode.signals] == ["G111"]  # only the window's own requests
+
+
+@pytest.mark.browser
+async def test_page_without_google_tag_has_no_consent_mode(
+	browser: Browser, site_url: str, settings: WebComplySettings, tmp_path: Path
+) -> None:
+	site = find_site_domain(site_url)
+	session, _ = await load_site(browser, f"{site_url}/ok.html", settings)
+	snapshot = await take_network_snapshot(session, "before_click", site, tmp_path, "shots/x.png", settings.timeout_s)
+	await session.close()
+	assert snapshot.consent_mode == ConsentMode()

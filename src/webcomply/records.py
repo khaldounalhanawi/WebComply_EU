@@ -491,6 +491,38 @@ SnapshotName = Literal["before_click", "after_reject", "after_reload", "after_sa
 REFUSED_STATUSES = (403, 429)  # forbidden, too many requests: how bot protection refuses a request
 
 
+class ConsentModeType(BaseModel):
+	"""One consent type in Google's consent store (`ad_storage`,
+	`analytics_storage`, …): True = granted, None = not set."""
+
+	default: bool | None = None
+	update: bool | None = None
+
+
+class GoogleSignal(BaseModel):
+	"""The consent state a request to Google carried in its address."""
+
+	url: str
+	gcs: str | None = None  # e.g. `G100`: ad storage denied, analytics storage denied
+	gcd: str | None = None  # kept raw: its letter code is not published by Google
+	ad_storage: bool | None = None  # from `gcs`
+	analytics_storage: bool | None = None  # from `gcs`
+
+
+class ConsentMode(BaseModel):
+	"""Google Consent Mode at one snapshot: the page's consent store
+	(`google_tag_data.ics`, undocumented) and the state Google's
+	requests in the snapshot's window carried (`gcs`, `gcd`)."""
+
+	store_found: bool = False
+	types: dict[str, ConsentModeType] = {}
+	used_default: bool = False  # a default was set
+	used_update: bool = False  # an update was sent
+	set_late: bool = False  # Google's `wasSetLate`: the default came after a tag had read the state
+	signals: list[GoogleSignal] = []
+	error: str | None = None  # why the store could not be read
+
+
 class NetworkSnapshot(BaseModel):
 	"""The cookies at one named moment of the navigator, and the
 	requests sent since the previous snapshot (node 11)."""
@@ -501,6 +533,7 @@ class NetworkSnapshot(BaseModel):
 	requests: list[RequestEntry] = []
 	cookies: list[CookieEntry] = []
 	screenshot_file: str | None = None
+	consent_mode: ConsentMode | None = None
 	error: str | None = None  # why the snapshot is incomplete
 
 	@computed_field
@@ -594,6 +627,7 @@ class SettingsLayer(BaseModel):
 	screenshot_file: str | None = None  # the screen with the layer open
 	# the save test (8d-3): "Save" clicked without changing anything, found by the label lists or the button LLM
 	save_click: NavAction | None = None
+	save_click_screenshot: str | None = None  # the screen when the save click could not be made
 	save_found_by: Literal["labels", "llm"] | None = None
 	save_llm: ButtonCall | None = None  # the button LLM's call, when the lists found no single save button
 	after_save: NetworkSnapshot | None = None  # 5 s after the save click: cookies, and the requests since the click

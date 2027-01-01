@@ -13,7 +13,7 @@ from webcomply.pipeline import create_scan_record, scan
 from webcomply.records import FirstLayer, ScanRecord, SettingsTarget
 from webcomply.settings_layer import open_settings_layer
 from webcomply.settings_save import NO_SAVE
-from webcomply.writer import AFTER_SAVE_SCREENSHOT
+from webcomply.writer import AFTER_SAVE_SCREENSHOT, SAVE_NOT_CLICKED_SCREENSHOT
 
 pytestmark = pytest.mark.browser
 
@@ -223,3 +223,20 @@ async def test_no_llm_means_no_save_for_an_unknown_label(
 	assert layer is not None
 	assert layer.error == NO_SAVE
 	assert layer.save_click is None
+
+
+async def test_covered_save_names_what_is_on_top_and_keeps_the_screen(
+	browser: Browser, site_url: str, settings: WebComplySettings
+) -> None:
+	record = make_record(f"{site_url}/settings-save.html?popup", settings)
+	layer = await open_settings_layer(browser, record, ScannerSetup(settings=settings))
+	assert layer is not None
+	assert layer.save_click is not None
+	assert layer.save_click.clicked is False
+	assert layer.error == (
+		"save not clicked: a click at the button's middle would not reach it"
+		' (on top there: div#newsletter.backdrop.fade-in ("10 € Rabatt auf Ihre nächste Bestellung"))'
+	)
+	assert layer.save_click_screenshot == SAVE_NOT_CLICKED_SCREENSHOT
+	assert (record.scan_dir / SAVE_NOT_CLICKED_SCREENSHOT).is_file()
+	assert (layer.after_save, layer.consent_records) == (None, [])

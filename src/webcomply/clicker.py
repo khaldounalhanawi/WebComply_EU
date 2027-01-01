@@ -6,7 +6,7 @@ from playwright.async_api import CDPSession, Locator, Page
 from playwright.async_api import Error as PlaywrightError
 
 from webcomply.accessibility_tree import read_box, read_element, run_on_node
-from webcomply.banner_scripts import REACHES_POINT_JS, READ_ELEMENT_JS
+from webcomply.banner_scripts import COVERED_BY_JS, READ_ELEMENT_JS
 from webcomply.navigator import ButtonHandle, ElementRef, LayerHandles, pick_button
 from webcomply.records import ActionLog, LayerButton, NavAction
 from webcomply.snapshot import save_screenshot
@@ -29,11 +29,11 @@ async def find_click_point(cdp: CDPSession, backend_id: int) -> tuple[tuple[floa
 		return None, "the button has no box"
 	x = box.x + box.width / 2
 	y = box.y + box.height / 2
-	reaches = await run_on_node(cdp, backend_id, REACHES_POINT_JS, x, y)
-	if reaches is None:
+	covered_by = await run_on_node(cdp, backend_id, COVERED_BY_JS, x, y)
+	if covered_by is None:
 		return None, "the button is gone"
-	if not reaches:
-		return None, "a click at the button's middle would not reach it (covered or off the screen)"
+	if covered_by:
+		return None, f"a click at the button's middle would not reach it (on top there: {covered_by})"
 	return (x, y), None
 
 

@@ -161,7 +161,7 @@ async def test_covered_reject_in_a_web_component_is_not_clicked(
 	(action,) = action_log.actions
 	assert not action.clicked
 	assert action.error is not None
-	assert "would not reach it" in action.error
+	assert action.error.endswith("would not reach it (on top there: div)")
 	assert await page.locator("#onetrust-banner-sdk").count() == 1
 
 
@@ -187,7 +187,7 @@ async def test_covered_reject_is_not_clicked(page: Page, tmp_path: Path, setting
 	(action,) = action_log.actions
 	assert not action.clicked
 	assert action.error is not None
-	assert "would not reach it" in action.error
+	assert action.error.endswith("would not reach it (on top there: div)")
 	assert action_log.banner_closed is None
 	assert await page.locator("#onetrust-banner-sdk").count() == 1
 
