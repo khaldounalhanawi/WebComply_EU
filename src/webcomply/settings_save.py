@@ -23,6 +23,8 @@ log = logging.getLogger(__name__)
 MAX_ASKED = 30  # buttons sent to the button LLM at most (a settings page can hold the site's whole menu)
 NO_SAVE = "no save button in the settings layer"
 
+type ControlsBefore = frozenset[tuple[int, str]]  # the page's controls before the settings click: DOM node, name
+
 
 async def read_frame_buttons(page: Page, frame: Frame) -> list[ButtonHandle]:
 	"""The named buttons and links of a frame, each once, with its
@@ -51,19 +53,19 @@ def find_layer_frame(page: Page, layer: SettingsLayer) -> Frame | None:
 	return find_child_frame(page, {"name": "", "src": layer.layer_frame_url})
 
 
-async def list_layer_buttons(page: Page, layer: SettingsLayer, controls_before: str) -> list[ButtonHandle]:
+async def list_layer_buttons(page: Page, layer: SettingsLayer, controls_before: ControlsBefore) -> list[ButtonHandle]:
 	"""The layer's buttons: for a dialog in the page, the buttons that
-	came with it (not there before the settings click); in an iframe
-	or on the page a link led to, all of them."""
+	came with it (no element with the same name there before the
+	settings click); in an iframe or on the page a link led to, all of
+	them."""
 	frame = find_layer_frame(page, layer)
 	if frame is None:
 		return []
 	handles = await read_frame_buttons(page, frame)
 	if layer.opened_as != "dialog" or frame != page.main_frame:
 		return handles
-	before = set(controls_before.splitlines())  # `read_layer_state`'s lines, e.g. "button Alle ablehnen"
 	buttons = [handle for handle in handles if handle.button.role == "button"]
-	return [handle for handle in buttons if f"button {handle.button.name}" not in before]
+	return [handle for handle in buttons if (handle.element, handle.button.name) not in controls_before]
 
 
 async def ask_for_save(
@@ -89,7 +91,7 @@ async def ask_for_save(
 
 
 async def find_save_button(
-	page: Page, layer: SettingsLayer, controls_before: str, agent: ButtonAgent | None
+	page: Page, layer: SettingsLayer, controls_before: ControlsBefore, agent: ButtonAgent | None
 ) -> tuple[SettingsLayer, ButtonHandle | None]:
 	"""The layer's "Save": the one button the save list knows, or the
 	one of several on the screen; else the button LLM's choice. None:
@@ -104,7 +106,11 @@ async def find_save_button(
 
 
 async def run_save_test(
-	session: BrowserSession, layer: SettingsLayer, controls_before: str, setup: ScannerSetup, scan_dir: Path
+	session: BrowserSession,
+	layer: SettingsLayer,
+	controls_before: ControlsBefore,
+	setup: ScannerSetup,
+	scan_dir: Path,
 ) -> SettingsLayer:
 	"""Node 8d-3: click "Save" in the opened layer without changing
 	anything, then the `after_save` snapshot 5 s later (its requests

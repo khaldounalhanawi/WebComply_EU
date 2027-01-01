@@ -8,13 +8,17 @@
      when "Statistik" is on. "Alle akzeptieren" ticks everything first; "Alle ablehnen" unticks everything first.
      ?cookiebot: Cookiebot's CookieConsent cookie instead; ?nosave: the layer has only accept all and reject all;
      ?unknown: the save button says "Weiter mit meiner Wahl", which no label list knows; ?popup: a newsletter popup
-     with a see-through backdrop over the whole screen comes up as the layer opens. -->
+     with a see-through backdrop over the whole screen comes up as the layer opens; ?twin: the banner has its own
+     "Auswahl speichern" (Borlabs: the same name in banner and layer); ?relabel: the layer has no save button, the
+     banner's "Mehr Optionen" turns into "Auswahl speichern" instead. -->
 <div id="onetrust-banner-sdk"
 	style="position: fixed; bottom: 0; left: 0; right: 0; height: 120px; background: white">
 	<p>Wir verwenden Cookies.</p>
 	<button id="accept">Alle akzeptieren</button>
 	<button id="reject">Alle ablehnen</button>
 	<button id="onetrust-pc-btn-handler" class="cookie-setting-link">Cookie-Einstellungen</button>
+	<button id="more" hidden>Mehr Optionen</button>
+	<button id="banner-save" hidden>Auswahl speichern</button>
 </div>
 <div id="onetrust-pc-sdk" role="dialog" aria-label="Datenschutz-Präferenzen" hidden
 	style="position: fixed; top: 50px; left: 200px; width: 600px; height: 400px; background: white">
@@ -69,6 +73,16 @@
 	};
 	document.getElementById("reject").onclick = () => document.getElementById("onetrust-banner-sdk").remove();
 	if (params.has("nosave")) save.remove();
+	if (params.has("twin")) document.getElementById("banner-save").hidden = false;
+	if (params.has("relabel")) {
+		const more = document.getElementById("more");
+		more.hidden = false;
+		document.getElementById("onetrust-pc-btn-handler").addEventListener("click", () => {
+			save.remove();
+			more.textContent = "Auswahl speichern";
+			more.onclick = store;
+		});
+	}
 	if (params.has("unknown")) save.textContent = "Weiter mit meiner Wahl";
 </script>
 </body>

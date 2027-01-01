@@ -240,3 +240,28 @@ async def test_covered_save_names_what_is_on_top_and_keeps_the_screen(
 	assert layer.save_click_screenshot == SAVE_NOT_CLICKED_SCREENSHOT
 	assert (record.scan_dir / SAVE_NOT_CLICKED_SCREENSHOT).is_file()
 	assert (layer.after_save, layer.consent_records) == (None, [])
+
+
+async def test_save_with_the_same_name_as_a_banner_button_is_found(
+	browser: Browser, site_url: str, settings: WebComplySettings
+) -> None:
+	record = make_record(f"{site_url}/settings-save.html?twin", settings)
+	layer = await open_settings_layer(browser, record, ScannerSetup(settings=settings))
+	assert layer is not None
+	assert layer.error is None
+	assert layer.save_click is not None
+	assert (layer.save_click.target, layer.save_found_by) == ("Auswahl speichern", "labels")
+	assert layer.save_click.point is not None
+	assert layer.save_click.point[1] < 768 - 120  # the layer's button, not the banner's at the bottom of the screen
+
+
+async def test_banner_button_that_turns_into_save_is_found(
+	browser: Browser, site_url: str, settings: WebComplySettings
+) -> None:
+	record = make_record(f"{site_url}/settings-save.html?relabel", settings)
+	layer = await open_settings_layer(browser, record, ScannerSetup(settings=settings))
+	assert layer is not None
+	assert layer.error is None
+	assert layer.save_click is not None
+	assert (layer.save_click.target, layer.save_click.clicked) == ("Auswahl speichern", True)
+	assert {consent.tool for consent in layer.consent_records} == {"tcf", "onetrust"}

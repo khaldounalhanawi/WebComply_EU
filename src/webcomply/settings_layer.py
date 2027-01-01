@@ -32,7 +32,7 @@ from webcomply.records import (
 	SettingsLayer,
 	SettingsTarget,
 )
-from webcomply.settings_save import log_save_test, read_frame_buttons, run_save_test
+from webcomply.settings_save import ControlsBefore, log_save_test, read_frame_buttons, run_save_test
 from webcomply.snapshot import save_screenshot, take_snapshot
 from webcomply.urls import check_page_address, is_local_host
 from webcomply.writer import SETTINGS_HAR_PREFIX, SETTINGS_LAYER_SCREENSHOT, save_downloads
@@ -56,7 +56,7 @@ class LayerOpened(NamedTuple):
 
 	kind: Literal["dialog", "iframe", "navigation", "none"]
 	frame_url: str | None  # the iframe the layer is in; None: the page itself
-	controls_before: str  # the button's frame's controls right before the click (`read_layer_state`)
+	controls_before: ControlsBefore = frozenset()
 
 
 def find_button_frame(page: Page, frame_name: str | None, frame_url: str | None) -> Frame | None:
@@ -147,20 +147,24 @@ async def find_settings_button(
 	return found, "full_search" if found is not None else None
 
 
-async def read_layer_state(page: Page, frame: Frame) -> str:
+async def read_layer_state(page: Page, frame: Frame) -> tuple[str, ControlsBefore]:
 	"""The controls a visitor can choose in `frame`, one per line, to
 	see whether a click opened a layer: the accessibility tree in the
-	page (closed shadow roots included), the snapshot in an iframe."""
+	page (closed shadow roots included), the snapshot in an iframe.
+	Also, in the page, each one's DOM node and name (none in an
+	iframe)."""
 	if frame != page.main_frame:
 		snapshot = await frame.locator("body").aria_snapshot(timeout=SNAPSHOT_TIMEOUT_MS)
-		return "\n".join(match.group(0).strip() for match in LAYER_LINE.finditer(snapshot))
+		return "\n".join(match.group(0).strip() for match in LAYER_LINE.finditer(snapshot)), frozenset()
 	cdp = await page.context.new_cdp_session(page)
 	try:
 		nodes = await read_tree(cdp)
 	finally:
 		await cdp.detach()
-	lines = [f"{node.role} {node.name}" for node in nodes.values() if node.role in LAYER_ROLES and not node.ignored]
-	return "\n".join(lines)
+	controls = [node for node in nodes.values() if node.role in LAYER_ROLES and not node.ignored]
+	lines = [f"{node.role} {node.name}" for node in controls]
+	pairs = frozenset((node.backend_id, node.name) for node in controls if node.backend_id is not None)
+	return "\n".join(lines), pairs
 
 
 async def find_new_iframe(page: Page, before: set[Frame]) -> Frame | None:
@@ -192,18 +196,21 @@ async def wait_for_layer(
 		await asyncio.sleep(LAYER_POLL_S)
 		if navigated.is_set():
 			await wait_for_state(page, "load", timeout_s)
-			return LayerOpened("navigation", None, before_state)
+			return LayerOpened("navigation", None)
 		try:
 			iframe = await find_new_iframe(page, before_frames)
 			if iframe is not None:
 				await asyncio.sleep(LAYER_SETTLE_S)
-				return LayerOpened("iframe", iframe.url, before_state)
-			if not frame.is_detached() and await read_layer_state(page, frame) != before_state:
+				return LayerOpened("iframe", iframe.url)
+			if frame.is_detached():
+				continue
+			state, _ = await read_layer_state(page, frame)
+			if state != before_state:
 				await asyncio.sleep(LAYER_SETTLE_S)
-				return LayerOpened("dialog", None if frame == page.main_frame else frame.url, before_state)
+				return LayerOpened("dialog", None if frame == page.main_frame else frame.url)
 		except PlaywrightError as error:
 			log.debug("settings layer not checked: %s", error.message)  # the page was navigating
-	return LayerOpened("none", None, before_state)
+	return LayerOpened("none", None)
 
 
 async def click_and_watch(page: Page, handle: ButtonHandle, timeout_s: float) -> tuple[NavAction, LayerOpened | None]:
@@ -211,7 +218,8 @@ async def click_and_watch(page: Page, handle: ButtonHandle, timeout_s: float) ->
 	that the click reaches it) and wait for what it opens; None when
 	the click was not made."""
 	frame = find_button_frame(page, None, handle.button.frame_url) or page.main_frame
-	before = (await read_layer_state(page, frame), set(page.frames))
+	before_state, controls_before = await read_layer_state(page, frame)
+	before = (before_state, set(page.frames))
 	navigated = asyncio.Event()
 
 	def note_navigation(request: Request) -> None:
@@ -224,23 +232,25 @@ async def click_and_watch(page: Page, handle: ButtonHandle, timeout_s: float) ->
 		opened = await wait_for_layer(page, frame, before, navigated, timeout_s) if action.clicked else None
 	finally:
 		page.remove_listener("request", note_navigation)
-	return action, opened
+	if opened is None:
+		return action, None
+	return action, opened._replace(controls_before=controls_before)
 
 
-async def open_layer(page: Page, layer: SettingsLayer, setup: ScannerSetup) -> tuple[SettingsLayer, str]:
+async def open_layer(page: Page, layer: SettingsLayer, setup: ScannerSetup) -> tuple[SettingsLayer, ControlsBefore]:
 	"""Find the settings button again and click it, or keep the page
 	its link led to; `error` when the layer was not reached. Also the
-	button's frame's controls right before the click ("" without a
-	click)."""
+	page's controls (DOM node, name) right before the click (none
+	without a click, or for a button in an iframe)."""
 	if layer.target.href is not None:
-		return layer.model_copy(update={"matched_by": "href", "opened_as": "navigation"}), ""
+		return layer.model_copy(update={"matched_by": "href", "opened_as": "navigation"}), frozenset()
 	handle, matched_by = await find_settings_button(page, layer.target, setup)
 	if handle is None:
-		return layer.model_copy(update={"error": NOT_REACHED + "the settings button was not found again"}), ""
+		return layer.model_copy(update={"error": NOT_REACHED + "the settings button was not found again"}), frozenset()
 	action, opened = await click_and_watch(page, handle, setup.settings.timeout_s)
 	layer = layer.model_copy(update={"matched_by": matched_by, "click": action})
 	if opened is None:
-		return layer.model_copy(update={"error": NOT_REACHED + (action.error or "the click was not made")}), ""
+		return layer.model_copy(update={"error": NOT_REACHED + (action.error or "the click was not made")}), frozenset()
 	update = {"opened_as": opened.kind, "layer_frame_url": opened.frame_url}
 	return layer.model_copy(update=update), opened.controls_before
 
