@@ -660,7 +660,7 @@ class ScanRecord(BaseModel):
 	settings_layer: SettingsLayer | None = None  # set only when the first layer had a settings button (node 8d)
 
 
-# The verdict on a scan (node 4, later node 15). Not a fact: it lives in `result.json`, outside the seal.
+# The verdict on a scan (node 4, or the judge: node 15). Not a fact: it lives in `result.json`, outside the seal.
 ScanStatus = Literal["complete", "partial", "INCONCLUSIVE", "pending"]
 RuleState = Literal["PASS", "FAIL", "WARN", "N/A", "INCONCLUSIVE"]
 # Why a scan never saw the real site (INCONCLUSIVE), or why it is not judged yet (pending: `captcha_deferred`).
@@ -678,6 +678,18 @@ ReasonCode = Literal[
 ]
 
 
+class RuleResult(BaseModel):
+	"""The judge's decision on one rule (node 15), with what it
+	measured and the evidence it rests on."""
+
+	state: RuleState
+	reason: str  # readable, e.g. "reject text 3.1:1 against its background, below 4.5:1"
+	measured: dict[str, float | str | bool | None] = {}  # e.g. {"contrast": 3.1}
+	threshold: dict[str, float] = {}  # from `rules.yaml`, e.g. {"min_contrast": 4.5}
+	evidence: list[str] = []  # button names, cookie names, files in the scan folder
+	sources: list[str] = []  # source IDs from `rules.yaml`
+
+
 class ScanResult(BaseModel):
 	"""The verdict on one scan, written to `result.json` next to the
 	sealed files. It can be judged again (e.g. after a `rules.yaml`
@@ -689,7 +701,8 @@ class ScanResult(BaseModel):
 	status: ScanStatus
 	reason_code: ReasonCode | None = None  # None: the scan saw the real site
 	reason: str  # readable, e.g. "V2: Akamai 'Access Denied' page"
-	rules: dict[str, RuleState] = {}  # rule ID -> state; empty while the scan is pending
+	rules: dict[str, RuleResult] = {}  # rule ID -> decision; empty while the scan is pending
+	rules_version: int | None = None  # the `rules.yaml` version judged against; None while pending
 	decided_at: datetime  # UTC
 	seal_hash: str | None = None  # SHA-256 of `SHA256SUMS`, set once node 13 has sealed the folder
 	# Pointers to the evidence behind the verdict, all in `scan_record.json` or the scan folder

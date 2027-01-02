@@ -41,12 +41,15 @@ def test_finish_site_writes_the_verdict(tmp_path: Path) -> None:
 	assert saved["seal_hash"] == hashlib.sha256(sums).hexdigest()
 
 
-def test_finish_site_writes_nothing_for_a_valid_site(tmp_path: Path) -> None:
+def test_finish_site_judges_a_valid_site_after_the_seal(tmp_path: Path) -> None:
 	record = create_scan_record("https://example.com/", tmp_path)
 	record.gate = GateResult(status="valid", reason="no sign of a block, captcha or error page")
 	finish_site(record, WebComplySettings(), "test-browser")
-	assert not (record.scan_dir / "result.json").exists()
-	assert (record.scan_dir / "SHA256SUMS").exists()  # every finished site is sealed, valid ones too
+	sums = (record.scan_dir / "SHA256SUMS").read_bytes()  # every finished site is sealed, valid ones too
+	saved = json.loads((record.scan_dir / "result.json").read_text(encoding="utf-8"))
+	assert saved["seal_hash"] == hashlib.sha256(sums).hexdigest()
+	assert saved["rules_version"] == 1
+	assert saved["rules"]["V5u"]["state"] == "PASS"
 
 
 @pytest.mark.browser
@@ -165,7 +168,7 @@ async def test_scan_multiple_scans_each_url_in_one_browser(
 	assert len(index_files) == 1
 	run = json.loads(index_files[0].read_text(encoding="utf-8"))
 	assert run["ended_at"] is not None
-	assert [site["status"] for site in run["sites"]] == [None, "INCONCLUSIVE"]  # ok.html has no verdict yet
+	assert [site["status"] for site in run["sites"]] == ["complete", "INCONCLUSIVE"]
 	assert [site["folder"] for site in run["sites"]] == [record.scan_dir.name for record in records]
 	blocked_result = json.loads((records[1].scan_dir / "result.json").read_text(encoding="utf-8"))
 	assert run["sites"][1]["seal_hash"] == blocked_result["seal_hash"]

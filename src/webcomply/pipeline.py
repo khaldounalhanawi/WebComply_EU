@@ -27,7 +27,7 @@ from webcomply.human_captcha import (
 	note_unsolved,
 	wait_after_reload,
 )
-from webcomply.inconclusive import build_inconclusive
+from webcomply.judge import judge_scan, log_result
 from webcomply.loader import load_site, log_first_look
 from webcomply.navigator import describe_settings_target, measure_first_layer
 from webcomply.records import BannerSearch, FirstLook, GateResult, LlmStepUsage, ScanRecord
@@ -156,19 +156,18 @@ def note_look(look: FirstLook, scan_dir: Path, files: PageFiles) -> None:
 def finish_site(
 	record: ScanRecord, settings: WebComplySettings, browser_version: str, run: RunIndex | None = None
 ) -> None:
-	"""End one site: seal its folder (node 13), write `result.json`
-	with the seal hash when there is a verdict (for now only
-	INCONCLUSIVE and pending, node 4), and add the site to `run`, if
-	given."""
+	"""End one site: seal its folder (node 13), judge it (node 4 or
+	15) and write `result.json` with the seal hash when there is a
+	verdict, and add the site to `run`, if given."""
 	token = current_scan_dir.set(record.scan_dir)
 	try:
 		seal_hash = seal_scan_folder(record, settings, browser_version)
 		log.info("scan folder sealed: %s", seal_hash)
-		result = build_inconclusive(record)
+		result = judge_scan(record)
 		if result is not None:
 			result.seal_hash = seal_hash
 			write_result(result, record.scan_dir)
-			log.warning("result: %s, %s (%s)", result.status, result.reason_code, result.reason)
+			log_result(result)
 	finally:
 		current_scan_dir.reset(token)
 	if run is not None:

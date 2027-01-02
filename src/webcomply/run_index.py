@@ -29,7 +29,7 @@ class SiteEntry(BaseModel):
 
 	scan_id: str
 	url: str
-	status: SiteStatus | None  # None: no verdict yet (a site that saw the real page waits for nodes 5–16)
+	status: SiteStatus | None  # None: no verdict yet (its captcha step has not ended)
 	reason_code: ReasonCode | None = None
 	seal_hash: str | None = None  # None: aborted, nothing was kept
 	folder: str | None = None  # the scan folder's name inside the scans folder; None: aborted

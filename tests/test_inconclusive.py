@@ -4,7 +4,7 @@ from typing import Literal
 
 import pytest
 
-from webcomply.inconclusive import RULE_IDS, build_inconclusive
+from webcomply.inconclusive import build_inconclusive
 from webcomply.records import (
 	BannerSearch,
 	CaptchaOutcome,
@@ -17,6 +17,7 @@ from webcomply.records import (
 	VisionResult,
 	VisionUnsure,
 )
+from webcomply.rule_book import load_rule_book
 
 CAPTCHA_GATE = GateResult(status="captcha", rule="V2", reason="V2: Cloudflare challenge page", vendor="Cloudflare")
 
@@ -57,7 +58,10 @@ def test_blocked_gate_gives_inconclusive(gate: GateResult, reason_code: str) -> 
 	assert result.reason_code == reason_code
 	assert result.reason == gate.reason
 	assert result.seal_hash is None  # set by `finish_site` after the seal
-	assert result.rules == dict.fromkeys(RULE_IDS, "INCONCLUSIVE")
+	rule_ids = [rule.id for rule in load_rule_book().rules]
+	assert list(result.rules) == rule_ids
+	assert {rule.state for rule in result.rules.values()} == {"INCONCLUSIVE"}
+	assert result.rules["C2"].reason == gate.reason
 
 
 def test_result_points_to_the_evidence() -> None:

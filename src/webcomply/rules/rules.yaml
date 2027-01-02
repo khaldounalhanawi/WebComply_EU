@@ -1,0 +1,152 @@
+# The rules the judge (node 15) decides, one entry per rule. Python holds the checks (`checks.py`,
+# keyed by `id`); this file holds what turns the law into a check: when the rule applies (`needs`),
+# thresholds, exemptions and legal sources. Change policy: research/rules.md, section 6.
+#
+# needs: what must exist before the rule is judged, checked in order. Missing →
+#   banner        a consent banner on the screen           no banner: N/A; banner only in the page code: INCONCLUSIVE
+#   first_layer   its buttons were read                    INCONCLUSIVE (N1)
+#   reject        a reject button on the first layer       N/A (C2 fails instead)
+#   accept        an accept button on the first layer      N/A
+#   reject_closed the reject click closed the banner       INCONCLUSIVE (N1)
+#   settings      a settings button on the first layer     N/A
+#   save_clicked  "Save" clicked in the settings layer     INCONCLUSIVE
+version: 1
+rules:
+  - id: C1
+    name: Banner present when needed
+    needs: []
+    rationale: >
+      A banner is only required when the site stores or reads information that needs consent.
+      No banner and no cookies or third-party requests at all is a PASS.
+    exemptions: [the consent tool's own cookies, security and load-balancing cookies, captcha cookies]
+    sources:
+      - {id: "eprivacy#art5-3", text: "ePrivacy Directive 2002/58/EC, Art. 5(3)"}
+      - {id: "tdddg#25", text: "TDDDG §25"}
+
+  - id: C2
+    name: Reject on the first layer
+    needs: [banner, first_layer]
+    rationale: >
+      A reject that is only seen after scrolling the page is on the first layer but not in view:
+      WARN, not FAIL (our choice).
+    sources:
+      - {id: "edpb-cbtf-2023#no-reject-first-layer", text: "EDPB cookie banner taskforce report (2023), no reject button on the first layer"}
+      - {id: "gdpr#art7-3", text: "GDPR Art. 7(3)"}
+
+  - id: C3a
+    name: Reject is readable
+    needs: [banner, first_layer, reject]
+    threshold: {min_contrast: 4.5}
+    rationale: >
+      The EDPB treats low-contrast reject options as deceptive. The law gives no number, so we use
+      WCAG 2.2 SC 1.4.3 (minimum text contrast) as an outside anchor.
+    sources:
+      - {id: "edpb-cbtf-2023#deceptive-button-contrast", text: "EDPB cookie banner taskforce report (2023), deceptive button contrast"}
+      - {id: "wcag22#1.4.3", text: "WCAG 2.2, Success Criterion 1.4.3 Contrast (Minimum)"}
+
+  - id: C3b
+    name: Reject isn't disguised as a link
+    needs: [banner, first_layer, reject, accept]
+    rationale: >
+      Accept drawn as a filled button while reject has no background and no border (plain text or
+      a link) makes reject look like something other than a choice.
+    sources:
+      - {id: "edpb-cbtf-2023#deceptive-link-design", text: "EDPB cookie banner taskforce report (2023), deceptive link design"}
+      - {id: "edpb-gl-03-2022", text: "EDPB Guidelines 03/2022 on deceptive design patterns"}
+
+  - id: C3c
+    name: Equal prominence
+    needs: [banner, first_layer, reject, accept]
+    threshold: {max_ratio: 1.5}
+    rationale: >
+      Our own number: accept's area or contrast more than 1.5 times reject's. To be calibrated on
+      the development set only.
+    sources:
+      - {id: "edpb-cbtf-2023#deceptive-button-colours", text: "EDPB cookie banner taskforce report (2023), deceptive button colours and contrast"}
+      - {id: "edpb-gl-03-2022", text: "EDPB Guidelines 03/2022 on deceptive design patterns"}
+
+  - id: C4
+    name: No tracking before consent
+    needs: []
+    threshold: {window_s: 5}
+    rationale: >
+      The 5-second window after load is our own choice. Google Consent Mode granted for ad or
+      analytics storage before any choice fails too.
+    exemptions: [the consent tool's own cookies, security and load-balancing cookies, captcha cookies]
+    sources:
+      - {id: "eprivacy#art5-3", text: "ePrivacy Directive 2002/58/EC, Art. 5(3)"}
+      - {id: "tdddg#25", text: "TDDDG §25"}
+
+  - id: C5
+    name: Reject is respected
+    needs: [banner, first_layer, reject, reject_closed]
+    threshold: {window_s: 5}
+    rationale: >
+      5 s after the reject, one reload, then 5 s again (our method, after Matte et al. 2020, not a
+      legal requirement). Cookies set before the reject count only if they are sent again after it.
+    exemptions: [the consent tool's own cookies, security and load-balancing cookies, captcha cookies]
+    sources:
+      - {id: "gdpr#art6", text: "GDPR Art. 6"}
+      - {id: "gdpr#art7", text: "GDPR Art. 7"}
+      - {id: "eprivacy#art5-3", text: "ePrivacy Directive 2002/58/EC, Art. 5(3)"}
+
+  - id: C6
+    name: No pre-ticked purposes
+    needs: [banner, first_layer, settings, save_clicked]
+    rationale: >
+      Saving the settings layer without changing anything must not give consent to a purpose that
+      is not necessary.
+    exemptions:
+      - necessary purposes (OneTrust group C0001, or 1 in its older numbering; Cookiebot "necessary")
+      - OneTrust groups that are not purposes (e.g. USP, IAB TCF stacks such as V2STACK42)
+    sources:
+      - {id: "cjeu#c-673-17", text: "CJEU, Planet49 (C-673/17)"}
+      - {id: "edpb-cbtf-2023#pre-ticked-boxes", text: "EDPB cookie banner taskforce report (2023), pre-ticked boxes"}
+      - {id: "gdpr#art4-11", text: "GDPR Art. 4(11)"}
+
+  - id: C7a
+    name: Unknown tracker
+    needs: []
+    rationale: Unknown cookies judged analytics or advertising with high confidence, before consent or after reject.
+    sources:
+      - {id: "eprivacy#art5-3", text: "ePrivacy Directive 2002/58/EC, Art. 5(3)"}
+      - {id: "tdddg#25", text: "TDDDG §25"}
+
+  - id: C7b
+    name: Cookie mislabelled as essential
+    needs: []
+    rationale: The site declares a cookie necessary while the lookup or a high-confidence judgement says analytics or advertising.
+    sources:
+      - {id: "edpb-cbtf-2023#inaccurately-classified-essential", text: "EDPB cookie banner taskforce report (2023), inaccurately classified essential cookies"}
+      - {id: "gdpr#art5-1-a", text: "GDPR Art. 5(1)(a)"}
+      - {id: "gdpr#art13", text: "GDPR Art. 13"}
+
+  - id: C8
+    name: Per-purpose choice
+    needs: [banner]
+    threshold: {min_purposes: 2}
+    rationale: Two or more non-necessary purposes in use need a separate choice for each.
+    sources:
+      - {id: "gdpr#art4-11", text: "GDPR Art. 4(11)"}
+      - {id: "edpb-gl-05-2020", text: "EDPB Guidelines 05/2020 on consent"}
+
+  - id: I1
+    name: Privacy policy link
+    needs: []
+    rationale: Information only (WARN at most); the policy's content is out of scope.
+    sources:
+      - {id: "gdpr#art13", text: "GDPR Art. 13"}
+
+  - id: N2
+    name: Banner visible on screen
+    needs: []
+    rationale: A banner in the page code that is not on the screen is shown as a WARN.
+    sources:
+      - {id: "webcomply", text: "WebComply EU"}
+
+  - id: V5u
+    name: Validity confirmed
+    needs: []
+    rationale: A valid page the gate could not confirm (V4, V5u) is shown as a WARN for a human to check.
+    sources:
+      - {id: "webcomply", text: "WebComply EU"}

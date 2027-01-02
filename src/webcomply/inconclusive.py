@@ -1,9 +1,7 @@
 from datetime import UTC, datetime
 
-from webcomply.records import CaptchaOutcome, GateResult, ReasonCode, RuleState, ScanRecord, ScanResult
-
-# The C- and I-rules of rules.md. Node 15 will read them from `rules.yaml` instead.
-RULE_IDS = ("C1", "C2", "C3a", "C3b", "C3c", "C4", "C5", "C6", "C7a", "C7b", "C8", "I1")
+from webcomply.records import CaptchaOutcome, GateResult, ReasonCode, RuleResult, ScanRecord, ScanResult
+from webcomply.rule_book import load_rule_book
 
 # How a captcha site that was never solved ends: reason code and readable reason.
 CAPTCHA_ENDINGS: dict[CaptchaOutcome, tuple[ReasonCode, str]] = {
@@ -48,11 +46,20 @@ def find_reason(record: ScanRecord, gate: GateResult) -> tuple[ReasonCode | None
 	return gate_reason, gate.reason
 
 
+def mark_inconclusive(reason: str) -> dict[str, RuleResult]:
+	"""Every rule of `rules.yaml` INCONCLUSIVE for the same reason."""
+	rules = {}
+	for rule in load_rule_book().rules:
+		sources = [source.id for source in rule.sources]
+		rules[rule.id] = RuleResult(state="INCONCLUSIVE", reason=reason, sources=sources)
+	return rules
+
+
 def build_inconclusive(record: ScanRecord) -> ScanResult | None:
 	"""Node 4: the verdict on a scan that never saw the real site
-	(INCONCLUSIVE, every rule INCONCLUSIVE), or on a deferred captcha
-	site (pending). None when the scan saw the real site, or its
-	captcha step has not ended yet."""
+	(INCONCLUSIVE, every rule of `rules.yaml` INCONCLUSIVE), or on a
+	deferred captcha site (pending). None when the scan saw the real
+	site, or its captcha step has not ended yet."""
 	gate = record.gate
 	if gate is None:
 		return None
@@ -62,7 +69,8 @@ def build_inconclusive(record: ScanRecord) -> ScanResult | None:
 	step = record.captcha
 	look = record.first_look
 	pending = reason_code == "captcha_deferred"
-	rules: dict[str, RuleState] = {} if pending else dict.fromkeys(RULE_IDS, "INCONCLUSIVE")
+	book = load_rule_book()
+	rules = {} if pending else mark_inconclusive(reason)
 	return ScanResult(
 		scan_id=record.scan_id,
 		url=record.url,
@@ -70,6 +78,7 @@ def build_inconclusive(record: ScanRecord) -> ScanResult | None:
 		reason_code=reason_code,
 		reason=reason,
 		rules=rules,
+		rules_version=None if pending else book.version,
 		decided_at=datetime.now(UTC),
 		screenshot_file=look.screenshot_file if look is not None else None,
 		gate_rule=gate.rule,

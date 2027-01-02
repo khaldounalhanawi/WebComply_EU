@@ -409,7 +409,7 @@ async def test_abort_keeps_nothing_of_the_site(browser: Browser, site_url: str, 
 	assert folders == [records[0].scan_dir]  # the aborted site's folder is gone
 	index_file = next((settings.scans_dir / "runs").glob("*.json"))
 	sites = json.loads(index_file.read_text(encoding="utf-8"))["sites"]
-	assert [site["status"] for site in sites] == [None, "aborted"]  # ok.html first: captcha sites finish last
+	assert [site["status"] for site in sites] == ["complete", "aborted"]  # ok.html first: captcha sites finish last
 	assert sites[1]["folder"] is None
 	assert sites[1]["seal_hash"] is None
 

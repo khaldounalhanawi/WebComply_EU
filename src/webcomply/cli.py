@@ -10,6 +10,8 @@ from typing import Annotated, Any, Literal, TextIO
 import typer
 from dotenv import load_dotenv
 from pydantic import ValidationError
+from rich.console import Console
+from rich.table import Table
 
 from webcomply.browser import BrowserUnavailableError, open_browser
 from webcomply.button_llm import create_button_agent
@@ -17,15 +19,17 @@ from webcomply.cmp_rules import CmpRulesError
 from webcomply.config import CaptchaMode, ScannerSetup, WebComplySettings
 from webcomply.gate_llm import create_gate_agent
 from webcomply.human_captcha import CaptchaPrompter
+from webcomply.judge import judge_folder
 from webcomply.llm import describe_model, ping_model
 from webcomply.loader import describe_redirect
 from webcomply.logging_setup import setup_logging
 from webcomply.pipeline import scan_multiple
-from webcomply.records import LlmStepUsage, ScanRecord
+from webcomply.records import LlmStepUsage, RuleState, ScanRecord, ScanResult
 from webcomply.run_index import PING_STEP, RejectedLine
 from webcomply.telemetry import start_traces
 from webcomply.urls import clean_url, read_url_file
 from webcomply.vision_llm import create_vision_agent
+from webcomply.writer import RECORD_FILE
 
 log = logging.getLogger(__name__)
 
@@ -47,6 +51,15 @@ CaptchaOption = Annotated[
 		"file for a later run) or skip (record captcha). Default: ask.",
 	),
 ]
+
+
+STATE_STYLES: dict[RuleState, str] = {
+	"PASS": "green",
+	"FAIL": "bold red",
+	"WARN": "yellow",
+	"N/A": "dim",
+	"INCONCLUSIVE": "magenta",
+}
 
 
 class TerminalPrompter:
@@ -321,3 +334,42 @@ def cli_batch(
 	show_important_notes(records)
 	show_rejected(rejected)
 	typer.echo(f"{len(records)} scans saved to {setup.settings.scans_dir}")
+
+
+def show_result(result: ScanResult, console: Console) -> None:
+	"""One table per scan: each rule's state and reason."""
+	title = f"{result.scan_id}: {result.status} ({result.reason})"
+	table = Table(title=title, title_justify="left", show_lines=False)
+	table.add_column("Rule")
+	table.add_column("State")
+	table.add_column("Reason", overflow="fold")
+	for rule_id, rule in result.rules.items():
+		table.add_row(rule_id, f"[{STATE_STYLES[rule.state]}]{rule.state}[/]", rule.reason)
+	console.print(table)
+
+
+@app.command("judge")
+def cli_judge(
+	folders: Annotated[
+		list[Path],
+		typer.Argument(metavar="SCAN_FOLDER...", help="Saved scan folders (scans/*).", exists=True, file_okay=False),
+	],
+) -> None:
+	"""Judge saved scans again against today's rules.yaml, without a
+	browser or any request, and rewrite each result.json. The sealed
+	evidence is not touched. Example: webcomply judge scans/*
+	"""
+	console = Console()
+	for folder in folders:
+		if not (folder / RECORD_FILE).is_file():
+			typer.echo(f"Skipped {folder}: not a scan folder (no {RECORD_FILE}).")
+			continue
+		try:
+			result = judge_folder(folder)
+		except ValidationError:
+			typer.secho(f"Skipped {folder}: its {RECORD_FILE} was written by an older version.", fg=typer.colors.YELLOW)
+			continue
+		if result is None:
+			typer.echo(f"Skipped {folder}: no verdict yet (its captcha step has not ended).")
+			continue
+		show_result(result, console)
